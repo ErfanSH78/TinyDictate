@@ -1,13 +1,16 @@
 TinyDictate bundles or uses the following third-party components:
 
 1. tinyasr (https://github.com/dkaraush/tinyasr)
-   License: Apache License 2.0 (see licenses/tinyasr-LICENSE)
+   Source revision: e20edf8ddb7e5b29e5565ad5bbf35b15285e59f0
+   (the revision pinned by Telegram-Android's TMessagesProj/jni/tinyasr submodule;
+   provides the multi-language `langs` API used by auto mode)
+   License: GNU General Public License v3.0 or later (see licenses/tinyasr-LICENSE)
    Vendored source: vendor/tinyasr
 
 2. TinyASR speech models (https://huggingface.co/TelegramMessenger/TinyASR)
    License: Apache License 2.0 (see licenses/TinyASR-MODELS-LICENSE)
-   Files: en-fa.tzf (Persian + English), tinylid.bin (language detection),
-          silero_vad.onnx (voice activity detection), tinypar.tpar (paragraphing)
+   Files: en-fa.tzf (Persian + English), silero_vad.onnx (voice activity detection),
+          tinypar.tpar (paragraphing)
 
 3. cpal 0.17.3 (https://github.com/RustAudio/cpal)
    License: Apache-2.0

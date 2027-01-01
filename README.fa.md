@@ -8,7 +8,7 @@
   <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest"><img src="https://img.shields.io/github/v/release/ErfanSH78/TinyDictate?style=flat-square&label=release" alt="آخرین نسخهٔ GitHub"></a>
   <img src="https://img.shields.io/badge/Platform-Windows_10%2F11_x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64">
   <img src="https://img.shields.io/badge/Size%2FStack-~2.5_MB_idle_%C2%B7_Rust_%2F_Win32_%C2%B7_100%25_Offline-2b3137?style=flat-square" alt="~2.5 MB idle · Rust / Win32 · 100% Offline">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="مجوز MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square" alt="مجوز GPL-3.0-or-later"></a>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
     <img src="https://img.shields.io/badge/Download_Installer-Recommended-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="دانلود نصب‌کننده (پیشنهادی)">
   </a>
   <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Portable-x64.zip">
-    <img src="https://img.shields.io/badge/Download_Portable-.ZIP_~37_MB-0969da?style=for-the-badge&logo=windows&logoColor=white" alt="دانلود نسخهٔ Portable (ZIP ~37 MB)">
+    <img src="https://img.shields.io/badge/Download_Portable-.ZIP_~33.5_MB-0969da?style=for-the-badge&logo=windows&logoColor=white" alt="دانلود نسخهٔ Portable (ZIP ~33.5 MB)">
   </a>
 </p>
 
@@ -41,8 +41,8 @@
 - **نگه دار و صحبت کن:** کلید `F9` را نگه دارید، صحبت کنید و رها کنید؛ متن در برنامهٔ فعال پیست می‌شود.
 - **لغو فوری:** در حین ضبط یا پردازش `Esc` را بزنید تا دیکته لغو شود (هم `WM_KEYDOWN` و هم `WM_KEYUP` مربوط به Esc بلعیده می‌شوند تا به برنامهٔ مقصد نشت نکند).
 - **Overlay زنده:** پنجرهٔ کلیک‌گذر و بدون سرقت فوکوس بلافاصله با فشردن کلید ظاهر می‌شود و متن زنده را در حین شنیدن و تبدیل نشان می‌دهد.
-- **فارسی + انگلیسی + تشخیص خودکار پایدار:** حالت `auto` مثل دیکتهٔ تک‌زبانه با زبان fallback ذخیره‌شده stream می‌کند (متن زندهٔ آرام، بدون re-decode وسط جمله و بدون ریست در مکث)؛ بعد از رها کردن کلید، tinylid در حالت `Exact` روی کل صدای ذخیره‌شده اجرا می‌شود: اگر زبان مطمئن بود کل صدا یک بار در همان زبان دوباره decode می‌شود؛ اگر برای صدای کوتاه (≤۱۲ ثانیه) مطمئن نبود، هر دو زبان `fa` و `en` decode می‌شوند و متن محتمل‌تر انتخاب می‌شود. آخرین زبان مطمئن ذخیره می‌شود و دیکتهٔ بعدی از همان شروع می‌شود.
-- **پشتیبانی از میکروفن ضعیف:** AGC ورودی صدای کم‌جان را تا ۱۸+ دسی‌بل تقویت می‌کند (صدای عادی بدون تغییر می‌ماند)؛ اگر Silero VAD صدای ضعیف را از دست بدهد، تشخیص نهایی زبان روی صدای خامِ نرمال‌شده انجام می‌شود.
+- **فارسی + انگلیسی + decode واقعی دوزبانه:** ساخته‌شده روی موتور جدید چندزبانهٔ TinyASR (همان revision که Telegram-Android پین کرده). حالت `auto` یک نشست با `langs = ["fa", "en"]` اجرا می‌کند: هر full-context pass هر دو زبان را decode می‌کند و مطمئن‌ترین متن را (بر اساس میانگین log-prob توکن‌ها) نگه می‌دارد و از زبان ذخیره‌شده شروع می‌کند. زبانی که pass نهایی با آن تمام شود برای دیکتهٔ بعدی ذخیره می‌شود. دیگر به tinylid نیازی نیست.
+- **پشتیبانی از میکروفن ضعیف:** AGC ورودی صدای کم‌جان را تا ۱۸+ دسی‌بل تقویت می‌کند (صدای عادی بدون تغییر می‌ماند) و سپس به VAD و تشخیص می‌دهد.
 - **رابط دوزبانه (English / فارسی):** نصب‌کننده در اولین مرحله زبان کاربر را می‌پرسد و برنامه همان زبان را ذخیره می‌کند؛ منوی سینی هم گزینهٔ **زبان برنامه / Interface language** را برای تغییر در هر زمان دارد. Overlay، منوی سینی، Tooltip و اعلان‌ها همگی به زبان انتخابی نمایش داده می‌شوند.
 - **مصرف حافظهٔ ناچیز:** فرآیند سینی در حالت بیکاری حدود ۲٫۵ مگابایت حافظهٔ خصوصی مصرف می‌کند؛ مدل‌ها فقط در Worker گرم بارگذاری می‌شوند و پس از ۴۵ ثانیه بیکاری آزاد می‌شوند.
 - **پیست ایمن:** بررسی فوکوس و رها بودن کلیدهای ترکیبی، کنار گذاشتن متن موقت از تاریخچهٔ Win+V و بازگردانی کلیپ‌بورد قبلی فقط در صورت دست‌نخورده ماندن آن.
@@ -133,7 +133,7 @@ TinyDictate-Setup-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=persian
 | `idle_unload_sec` | ثانیه (`0` = خروج فوری) | `45` | مدت گرم ماندن Worker بعد از هر دیکته |
 | `overlay` | `1` / `0` | `1` | نمایش Overlay زنده |
 | `ui_language` | `fa`، `en` | در نبود کلید: `fa` | زبان رابط (منو، Overlay، Tooltip، اعلان‌ها) |
-| `auto_last_lang` | `fa`، `en` | در نبود کلید: `fa` | آخرین زبانی که حالت `auto` مطمئن تشخیص داده؛ دیکتهٔ خودکار بعدی از همان شروع می‌شود. خودکار به‌روز می‌شود (و با انتخاب دستی فارسی/English در منوی «زبان» هم تغییر می‌کند). |
+| `auto_last_lang` | `fa`، `en` | در نبود کلید: `fa` | زبانی که pass نهایی `auto` با آن تمام شده؛ دیکتهٔ خودکار بعدی از همان شروع می‌شود. بعد از هر دیکتهٔ خودکار (و با انتخاب دستی فارسی/English در منوی «زبان») به‌روز می‌شود. |
 
 **محل ذخیره:**
 
@@ -184,7 +184,7 @@ powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Iscc "C:\Path\To\Inn
   - `TINYDICTATE_TEST_FLOOD_BYTES=<n>` — سیل پایپ‌ها.
 - قلاب‌های دیباگ/کالیبراسیون:
   - `TINYDICTATE_AUTO_FALLBACK=<fa|en>` — fallback اولیه برای `--transcribe ... auto` (Worker واقعی این مقدار را از `auto_last_lang` در `config.txt` می‌گیرد)؛
-  - `TINYDICTATE_DEBUG=1` — لاگ‌های تشخیص نهایی خودکار (زمان گفتار VAD، احتمال‌های tinylid، زبان انتخابی) روی stderr.
+  - `TINYDICTATE_DEBUG=1` — لاگ‌های حالت auto در پایان کار (زبان انتخابی موتور و متن نهایی) روی stderr.
 
 فرمان‌های دیباگ:
 
@@ -210,8 +210,8 @@ src\                 سورس Rust
 tests\worker_ipc.rs  تست‌های یکپارچه روی باینری واقعی Worker
 installer\           اسکریپت Inno Setup + ترجمهٔ فارسی Farsi.isl
 tools\               build.ps1، package.ps1، make_icon.py
-models\              en-fa.tzf، tinylid.bin، silero_vad.onnx، tinypar.tpar
-vendor\              TinyASR و crateهای آفلاین Cargo
+models\              en-fa.tzf، silero_vad.onnx، tinypar.tpar
+vendor\              TinyASR (نسخهٔ چندزبانهٔ Telegram-Android) و crateهای آفلاین Cargo
 assets\              آیکن
 .github\workflows\   CI و Release (با تریگر tag)
 ARCHITECTURE.md      یادداشت‌های معماری (بخش‌های ۱ تا ۱۴ مربوط به v0.1 و بخش ۱۵ مربوط به v0.2)
@@ -222,13 +222,13 @@ ARCHITECTURE.md      یادداشت‌های معماری (بخش‌های ۱ ت
 - کلیدهای میانبر فقط از میان پیش‌فرض‌ها (`RightCtrl`، `RightAlt`، `F8`، `F9`، `F10`، `Pause`) قابل انتخاب‌اند.
 - `Ctrl+V` / `SendInput` نمی‌تواند در پنجره‌های Administrator (بالاElevated) پیست کند.
 - فرمت‌های ضد تاریخچهٔ کلیپ‌بورد رعایت می‌شوند، اما برخی مدیران کلیپ‌بورد شخص ثالث ممکن است متن موقت را ذخیره کنند.
-- حالت خودکار روی جملات تک‌زبانه و به‌خاطر سپردن آخرین زبان قوی‌ترین عملکرد را دارد. اگر جمله‌های بلند فارسی و انگلیسی را با هم ترکیب می‌کنید، با مکث کوتاه هر زبان را جدا دیکته کنید یا زبان را دستی روی فارسی/English بگذارید؛ چون هر نشست TinyASR فقط یک زبان را می‌شناسد.
+- حالت خودکار در هر full-context pass هر دو زبان `fa` و `en` را decode می‌کند و مطمئن‌ترین متن کامل را نگه می‌دارد. تعویض کلمه‌به‌کلمهٔ زبان داخل یک جمله هنوز به خود مدل بستگی دارد؛ اگر جملهٔ خیلی مخلوط زبان غالب اشتباه انتخاب کرد، زبان را دستی روی فارسی/English بگذارید.
 - **میکروفن:** TinyDictate از میکروفن پیش‌فرض ویندوز ضبط می‌کند. اگر دقت پایین است، در **Settings → System → Sound → Input** میکروفن قوی‌تر را پیش‌فرض کنید؛ صدای کم‌جان به‌طور خودکار تقویت می‌شود (AGC تا ۱۸+ دسی‌بل).
 - Overlay اندازهٔ ثابت ۷۲۰×۱۳۲ پیکسل دارد و DPI-aware نیست.
 - باینری‌ها امضای دیجیتال ندارند؛ ممکن است SmartScreen ویندوز در اولین اجرا هشدار «ناشر ناشناس» نشان دهد.
 
 ## مجوزها
 
-- سورس TinyDictate: مجوز [MIT](LICENSE).
-- crateهای TinyASR و مدل‌های گفتار (`en-fa.tzf`، `tinylid.bin`، `silero_vad.onnx`، `tinypar.tpar`): مجوز Apache 2.0 — جزئیات در [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) و پوشهٔ `licenses\`.
+- سورس TinyDictate و موتور vendored چندزبانهٔ TinyASR (revision `e20edf8`، همان commit پین‌شده در Telegram-Android): مجوز [GPL-3.0-or-later](LICENSE).
+- مدل‌های گفتار TinyASR (`en-fa.tzf`، `silero_vad.onnx`، `tinypar.tpar`): مجوز Apache 2.0 — جزئیات در [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) و پوشهٔ `licenses\`.
 - نصب‌کننده با Inno Setup 6 ساخته می‌شود؛ ترجمهٔ فارسی نصب از پروژهٔ Inno Setup است (مجوز در `licenses\Inno-Setup-LICENSE.txt`).

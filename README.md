@@ -8,7 +8,7 @@
   <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest"><img src="https://img.shields.io/github/v/release/ErfanSH78/TinyDictate?style=flat-square&label=release" alt="Latest GitHub release"></a>
   <img src="https://img.shields.io/badge/Platform-Windows_10%2F11_x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64">
   <img src="https://img.shields.io/badge/Size%2FStack-~2.5_MB_idle_%C2%B7_Rust_%2F_Win32_%C2%B7_100%25_Offline-2b3137?style=flat-square" alt="~2.5 MB idle · Rust / Win32 · 100% Offline">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square" alt="GPL-3.0-or-later License"></a>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
     <img src="https://img.shields.io/badge/Download_Installer-Recommended-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download Installer (Recommended)">
   </a>
   <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Portable-x64.zip">
-    <img src="https://img.shields.io/badge/Download_Portable-.ZIP_~37_MB-0969da?style=for-the-badge&logo=windows&logoColor=white" alt="Download Portable (.ZIP ~37 MB)">
+    <img src="https://img.shields.io/badge/Download_Portable-.ZIP_~33.5_MB-0969da?style=for-the-badge&logo=windows&logoColor=white" alt="Download Portable (.ZIP ~33.5 MB)">
   </a>
 </p>
 
@@ -41,8 +41,8 @@
 - **Hold to talk:** hold `F9`, speak, release — the transcript is pasted into the focused application.
 - **Cancel anytime:** press `Esc` while recording or processing to drop the dictation (both key-down and key-up are swallowed so nothing leaks into the target app).
 - **Live overlay:** a click-through, never-focus-stealing overlay appears immediately on key-down, then shows live text while listening and transcribing.
-- **Persian + English + stable auto-detect:** `auto` mode streams in the remembered fallback language like a fixed-language dictation (calm live text, no mid-sentence re-decodes or pause resets), then after release runs tinylid `Exact` on the whole capture: a confident verdict re-decodes the full audio once in the right language; an unsure short capture (≤12 s) is decoded in both `fa` and `en` and the more plausible transcript wins. The last sure language is remembered and starts the next dictation.
-- **Quiet microphone support:** input AGC boosts quiet speech up to +18 dB (normal-level speech stays at unity gain), and if Silero VAD misses weak speech the final language check falls back to the normalized raw audio.
+- **Persian + English + real two-language decoding:** built on the newer multi-language TinyASR engine (the revision pinned by Telegram-Android). `auto` mode runs a session with `langs = ["fa", "en"]`: every full-context pass decodes in both languages and keeps the most confident transcript (mean token log-probability), starting from the remembered language. The language the final pass ends in is remembered for the next dictation. Tinylid is no longer needed.
+- **Quiet microphone support:** input AGC boosts quiet speech up to +18 dB (normal-level speech stays at unity gain) before VAD and recognition.
 - **English / فارسی interface:** the installer asks which language to use and the app remembers it; the tray menu can switch it at any time. The overlay, tray menu, tooltips and notifications are all localized.
 - **Tiny idle footprint:** the tray process uses about 2.5 MB private memory; models load only in a short-lived warm worker and are unloaded after 45 s idle.
 - **Safe pasting:** checks that focus and modifier keys are safe before injecting `Ctrl+V` (or `Ctrl+Shift+V` in terminals), excludes the temp clipboard text from Win+V history, and restores the previous clipboard only when untouched.
@@ -133,7 +133,7 @@ The live-text block picks RTL or LTR alignment from its content, independent of 
 | `idle_unload_sec` | integer seconds (`0` = unload immediately) | `45` | How long the warm worker keeps models loaded |
 | `overlay` | `1` / `0` | `1` | Show the live overlay |
 | `ui_language` | `fa`, `en` | `fa` when missing | Interface language (menu, overlay, tooltips, notifications) |
-| `auto_last_lang` | `fa`, `en` | `fa` when missing | Last language `auto` mode was sure about; the next auto dictation starts from it. Updated automatically (and when you pick Persian/English under Dictation language). |
+| `auto_last_lang` | `fa`, `en` | `fa` when missing | Language the final `auto` pass ended in; the next auto dictation starts from it. Updated after every auto dictation (and when you pick Persian/English under Dictation language). |
 
 **Where is it stored?**
 
@@ -184,7 +184,7 @@ This produces `dist\TinyDictate-Setup-x64.exe`, `dist\TinyDictate-Portable-x64.z
   - `TINYDICTATE_TEST_FLOOD_BYTES=<n>` — pipe flood test.
 - Debugging / calibration seams:
   - `TINYDICTATE_AUTO_FALLBACK=<fa|en>` — initial fallback for `--transcribe ... auto` (the live worker gets the fallback from `auto_last_lang` in `config.txt`);
-  - `TINYDICTATE_DEBUG=1` — final auto-detection logs (VAD speech time, tinylid probabilities, chosen language) on stderr.
+  - `TINYDICTATE_DEBUG=1` — final auto-mode logs (engine language and final text) on stderr.
 
 Debug commands:
 
@@ -210,8 +210,8 @@ src\                 Rust sources
 tests\worker_ipc.rs  Integration tests against the real worker binary
 installer\           Inno Setup script + Farsi.isl translation
 tools\               build.ps1, package.ps1, make_icon.py
-models\              en-fa.tzf, tinylid.bin, silero_vad.onnx, tinypar.tpar
-vendor\              Vendored tinyasr and offline Cargo crates
+models\              en-fa.tzf, silero_vad.onnx, tinypar.tpar
+vendor\              Vendored tinyasr (multi-language revision from Telegram-Android) and offline Cargo crates
 assets\              Tray/setup icon
 .github\workflows\   CI and tag-triggered release workflows
 ARCHITECTURE.md      Detailed design notes (Persian; v0.1 sections + v0.2 addendum)
@@ -222,13 +222,13 @@ ARCHITECTURE.md      Detailed design notes (Persian; v0.1 sections + v0.2 addend
 - Preset hotkeys only (`RightCtrl`, `RightAlt`, `F8`, `F9`, `F10`, `Pause`); no arbitrary key capture yet.
 - `Ctrl+V` / `SendInput` cannot paste into elevated (Administrator) windows.
 - Clipboard history opt-out formats are respected by Windows, but some third-party clipboard managers may still record the temporary transcript.
-- Auto mode is strongest on single-language utterances and on remembering the last language you used. If you mix long Persian and English phrases, pause briefly and dictate them as separate presses, or pick Persian/English manually for the language you are speaking. TinyASR sessions recognize one language at a time.
+- Auto mode decodes both `fa` and `en` on every full-context pass and keeps the surest whole transcript. Word-by-word code-switching inside one sentence is still up to the model; if a heavily mixed sentence picks the wrong dominant language, pick Persian/English manually.
 - **Microphone:** TinyDictate records from the Windows default input device. If accuracy is poor, open **Settings → System → Sound → Input** and make the strongest microphone the default; quiet speech is boosted automatically (AGC up to +18 dB).
 - The overlay is a fixed 720×132 px window and is not per-monitor DPI aware.
 - The binaries are not code-signed, so Windows SmartScreen may show an "unknown publisher" warning on first run.
 
 ## License
 
-- TinyDictate source code: [MIT](LICENSE).
-- TinyASR crates and speech models (`en-fa.tzf`, `tinylid.bin`, `silero_vad.onnx`, `tinypar.tpar`): Apache License 2.0 — see [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and `licenses\`.
+- TinyDictate source code and the vendored multi-language TinyASR engine (revision `e20edf8`, the same commit pinned by Telegram-Android): [GPL-3.0-or-later](LICENSE).
+- TinyASR speech models (`en-fa.tzf`, `silero_vad.onnx`, `tinypar.tpar`): Apache License 2.0 — see [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and `licenses\`.
 - Installer built with Inno Setup 6; Persian setup translation from the Inno Setup project (see `licenses\Inno-Setup-LICENSE.txt`).

@@ -9,7 +9,7 @@
 //! - `P\t<live text>`
 //! - `F\t<final text>`
 //! - `E\t<error message>`
-//! - `L\t<fa|en>` (auto mode was confident about this language; remember it)
+//! - `L\t<fa|en>` (auto mode's final pass ended in this language; remember it)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -43,8 +43,8 @@ pub enum WorkerMessage {
     Partial(String),
     Final(String),
     Error(String),
-    /// Auto detection was sure enough to remember this spoken language for the
-    /// next dictation (`fa` or `en`).
+    /// Auto mode's final pass ended in this spoken language; remember it for
+    /// the next dictation (`fa` or `en`).
     Language(String),
 }
 

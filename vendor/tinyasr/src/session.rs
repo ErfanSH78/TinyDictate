@@ -5,8 +5,8 @@
 //! slow device), with left context before it. Speech / silence: Silero VAD. A sentence ends when the model's
 //! end-of-turn head says the speaker has finished (read at 0.24 s of silence, from a second pass over the turn; a "no"
 //! again at 0.48 s), after 3 s of silence anyway, or when the re-decode writes . ? ! and the next sentence has already
-//! started; `finish` freezes everything (the last sentence's end: see `close_last`). The language is fixed for the
-//! session: to change it, start another one.
+//! started; `finish` freezes everything (the last sentence's end: see `close_last`). Language: one fixed, or with
+//! several allowed each re-decode runs in each of them and keeps the one the model is surest of (the stream follows).
 
 use alloc::string::String;
 use alloc::vec;
@@ -16,9 +16,9 @@ use crate::model::Token;
 
 #[cfg(not(feature = "std"))]
 use crate::compat::F64Ext;
-use crate::text::{W, balance_quotes, cap, end_mark, is_end, norm, show_quotes, since, spans, trim_trail, units, words};
+use crate::text::{W, balance_quotes, cap, end_mark, is_end, norm, show_quotes, spans, trim_trail, units, words};
 use crate::vad::{CHUNK, VadState};
-use crate::{Event, Models, Options, Word};
+use crate::{Event, Models, Options, Word, allowed};
 
 pub(crate) const SR: i64 = 16000;
 /// 40 ms frames: the unit of all cuts and of the VAD flags.
@@ -33,36 +33,22 @@ pub(crate) const PAD: i64 = 6;
 /// re-decode, so this is how soon the right word shows. A slow device re-decodes less often: the gap after each one is
 /// twice its time (at most ~1/3 of real time).
 const REFRESH: i64 = 5120;
-/// Frames of speech (0.2 s) a re-decode waits for when a sound begins.
-const ONSET: usize = 5;
-/// Frames of speech (0.4 s) behind words that stay when the next re-decode writes nothing.
-const HEARD: usize = 10;
 /// Audio a re-decode must have heard after a sentence end it writes before that sentence is frozen (s).
 const SURE: f64 = 1.5;
-/// Small timing skew allowed for the first word after a committed sentence.
-const CUT_SKEW: f64 = 0.25;
 /// Re-decoded length that forces a cut at the longest pause.
 pub(crate) const CAP: i64 = 20 * SR;
 /// Silence after the audio of a full pass (the model writes the last word only once it has heard some).
 pub(crate) const TAIL: usize = 12800;
-/// Minimum leading silence frames (0.32 s) before the first speech of a full pass (unpadded starts and tight
-/// post-EOU cuts otherwise drop leading words or return empty).
-const LEAD_MIN: usize = 8;
-
-/// A re-decoded region that has passed the bound with no word written on it: the VAD hears speech the model writes
-/// nothing on (a language the model does not have, a noise it takes for speech), so no cut ever comes and the region
-/// would grow for the whole session.
-fn silent_past_bound(dec_len: i64, words: usize) -> bool {
-    dec_len > CAP && words == 0
-}
 
 pub struct Session<'m> {
     m: &'m Models,
     opt: Options,
     #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     t_start: std::time::Instant,
-    lang: usize, // its place among the model's languages
+    langs: Vec<usize>, // places among the model's languages
+    lang: usize,
     stream: crate::model::Stream<'m>,
+    h0: i64,
     stoks: Vec<Token>,
     pending: Vec<f32>, // input not making a whole frame yet
     aud: Vec<f32>,     // kept audio, whole frames
@@ -72,8 +58,6 @@ pub struct Session<'m> {
     pos: i64,          // samples received (whole frames)
     open0: i64,
     open: Vec<W>,
-    sure: Vec<W>, // the words of `open` that the re-decode before it wrote too
-    heard: usize, // frames of speech the last re-decode that wrote words had
     full_at: i64,
     full_dirty: bool,
     quiet: i64,
@@ -99,22 +83,24 @@ pub struct Session<'m> {
     prev_ends: Vec<(f64, String)>, // and the one before it
     last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
     committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
-    ctx_graph: Option<crate::context::ContextGraph>, // context biasing for full-context re-decodes
+    ctx_graphs: Vec<Option<crate::context::ContextGraph>>, // per-language context biasing graphs for full-context re-decodes
 }
 
 impl<'m> Session<'m> {
-    /// `lang`: the one language to recognize in: a code of [`Models::langs`], or a plain language the model has variants
-    /// of ("uz": its first, "uz-Latn"). No language (""), a list, or a language the model does not have is an
-    /// error: to choose among several, run [`crate::lid::Model::detect`] first and pass its answer.
-    pub fn new(m: &'m Models, lang: &str, opt: Options) -> Result<Session<'m>, String> {
-        let lang = m.one_lang(lang)?;
-        Ok(Session {
+    /// `langs`: the codes of the languages to recognize in (empty: all of the model's). One fixes the language; with
+    /// several the recognizer picks among them at every re-decode (that many full-context passes each time).
+    pub fn new(m: &'m Models, langs: &[&str], opt: Options) -> Session<'m> {
+        let langs = allowed(m, langs);
+        let lang = m.asr.lang_index(&opt.start_lang).filter(|l| langs.contains(l)).unwrap_or(langs[0]);
+        Session {
             m,
             #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
             t_start: std::time::Instant::now(),
             opt,
+            langs,
             lang,
             stream: m.asr.stream(lang),
+            h0: 0,
             stoks: Vec::new(),
             pending: Vec::new(),
             aud: Vec::new(),
@@ -124,8 +110,6 @@ impl<'m> Session<'m> {
             pos: 0,
             open0: 0,
             open: Vec::new(),
-            sure: Vec::new(),
-            heard: 0,
             full_at: 0,
             full_dirty: false,
             quiet: 0,
@@ -151,30 +135,36 @@ impl<'m> Session<'m> {
             prev_ends: Vec::new(),
             last_frozen: Vec::new(),
             committed: Vec::new(),
-            ctx_graph: None,
-        })
+            ctx_graphs: Vec::new(),
+        }
     }
 
     /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
     /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
     pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
         if sources.is_empty() || sources.iter().all(|(s, w)| s.trim().is_empty() || *w <= 0.0) {
-            self.ctx_graph = None;
+            self.ctx_graphs.clear();
             return;
         }
-        self.ctx_graph = self.m.asr.build_context(self.lang, sources, score);
+        let n = self.m.asr.langs.len();
+        self.ctx_graphs = (0..n)
+            .map(|l| if self.langs.contains(&l) { self.m.asr.build_context(l, sources, score) } else { None })
+            .collect();
     }
 
     /// Bias full-context re-decodes toward explicit hotword phrases. Pass empty `phrases` to clear.
     pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
         if phrases.is_empty() {
-            self.ctx_graph = None;
+            self.ctx_graphs.clear();
             return;
         }
-        self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
+        let n = self.m.asr.langs.len();
+        self.ctx_graphs = (0..n)
+            .map(|l| if self.langs.contains(&l) { self.m.asr.build_context_phrases(l, phrases, score) } else { None })
+            .collect();
     }
 
-    /// The session's language: the model's own code for the one given.
+    /// The current language's code (after `finish`: the one the session ended with).
     pub fn lang(&self) -> &str {
         self.m.code(self.lang)
     }
@@ -255,7 +245,7 @@ impl<'m> Session<'m> {
     }
 
     fn stream_words(&self) -> Vec<W> {
-        words(&self.m.asr.pieces, &self.stoks, 0.0)
+        words(&self.m.asr.pieces, &self.stoks, self.h0 as f64 / SR as f64)
     }
 
     /// Frames [a, b) of the kept buffer, with their voiced flags. Clamped: at a sentence end the current frame's
@@ -283,11 +273,25 @@ impl<'m> Session<'m> {
         self.vf.drain(..k.min(self.vf.len()));
         self.aud0 += k as i64 * FR;
         // stream tokens before that too, up to a word start (the words after it come out the same)
-        let first = |t: &Token| t.frame as i64 * FR >= keep;
+        let first = |t: &Token| self.h0 + t.frame as i64 * FR >= keep;
         let word = |t: &Token| self.m.asr.pieces.get(t.id as usize).is_some_and(|p| p.starts_with('▁'));
         if let Some(j) = self.stoks.iter().position(first).and_then(|i| (1..=i).rev().find(|&j| word(&self.stoks[j]))) {
             self.stoks.drain(..j);
             self.ntok = self.ntok.saturating_sub(j);
+        }
+    }
+
+    /// A stream in the current language over the audio from `from` on (language switch).
+    fn new_stream(&mut self, from: i64) {
+        self.h0 = from;
+        self.stoks.clear();
+        if self.skip_stream {
+            return;
+        }
+        self.stream = self.m.asr.stream(self.lang);
+        if self.pos > from {
+            let x = self.audio(from, self.pos).to_vec();
+            self.stoks = self.stream.accept(&x);
         }
     }
 
@@ -349,6 +353,7 @@ impl<'m> Session<'m> {
             key.push_str(&w.text);
             key.push(' ');
         }
+        key.push_str(self.m.code(self.lang));
         if key != self.last_shown {
             self.last_shown = key;
             self.ev.push(Event::Partial { open, tail });
@@ -375,7 +380,13 @@ impl<'m> Session<'m> {
         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
         // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
-        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
+        let (tk, picked) = self.m.full(&x, &self.langs, beam, true, &self.ctx_graphs);
+        if let Some(l) = picked.filter(|&l| l != self.lang) {
+            // the model picked another language: the stream follows
+            self.lang = l;
+            self.new_stream(self.open0);
+            self.ev.push(Event::Language(self.m.code(l).into()));
+        }
         let secs = match (t0, self.now()) {
             (Some(a), Some(b)) => b - a,
             _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
@@ -395,31 +406,15 @@ impl<'m> Session<'m> {
         let prev = core::mem::take(&mut self.open);
         // the left context's own words are dropped
         let o0 = self.open0 as f64 / SR as f64 - 0.02;
-        let mut open = Vec::new();
-        for w in all {
-            if keep_open_word(&w, o0, &self.last_frozen) {
-                open.push(w);
-            } else {
-                open.extend(since(vec![w], o0));
-            }
-        }
-        // a re-decode never takes away words that two in a row wrote: if it wrote fewer words than the last one, those
-        // before its first word stay. A word only one of them wrote goes: over the first moments of a sound the model
-        // often guesses words nobody said, and the next re-decode, hearing more, writes others. One that writes nothing at
-        // all says nothing about them (the model goes blank on some short sentences): they stay, if they came from
-        // enough speech
-        let wrote = !open.is_empty();
-        let near = |w: &W, l: &[W]| l.iter().any(|o| (o.te - w.te).abs() < 0.5 && norm(&o.w) == norm(&w.w));
+        let mut open: Vec<W> = all.into_iter().filter(|w| w.t >= o0).collect();
+        // a re-decode never takes words away: if it wrote fewer words than the last one, the earlier words before its
+        // first word stay
         if open.len() < prev.len() {
             let t1 = open.first().map_or(f64::INFINITY, |w| w.t - 0.1);
-            let mut keep: Vec<W> = prev.iter().filter(|w| w.te < t1 && (near(w, &self.sure) || (open.is_empty() && self.heard >= HEARD))).cloned().collect();
+            let mut keep: Vec<W> = prev.into_iter().filter(|w| w.te < t1).collect();
             keep.extend(open);
             open = keep;
         }
-        if wrote {
-            self.heard = self.frames(a, b).1.iter().filter(|v| **v).count();
-        }
-        self.sure = open.iter().filter(|w| near(w, &prev)).cloned().collect();
         let ends = open.iter().filter(|w| is_end(&w.w, &self.m.asr.langs[self.lang])).map(|w| (w.te, norm(&w.w))).collect();
         self.prev_ends = core::mem::replace(&mut self.open_ends, ends);
         self.open = open;
@@ -459,13 +454,19 @@ impl<'m> Session<'m> {
 
     fn commit(&mut self, all: bool) {
         let ws = &self.open;
-        let words = ws.len();
         if all {
             self.freeze(ws.len(), self.pos, 0);
             return;
         }
         let at = |j: usize| ((ws[j].te + ws[j + 1].t) / 2.0 * SR as f64).round() as i64;
-        if let Some(j) = sentence_cut(ws, &self.prev_ends, self.full_at as f64 / SR as f64, self.dec_len > CAP, &self.m.asr.langs[self.lang]) {
+        // a sentence end that the next sentence has already followed, once the re-decode heard SURE of audio after it
+        // and the one before wrote it there too (one over a short stretch can end a sentence at a pause that more
+        // audio shows to go on; the open text is on screen either way)
+        if let Some(j) = (0..ws.len().saturating_sub(1)).rev().find(|&j| is_end(&ws[j].w, &self.m.asr.langs[self.lang])) {
+            let heard = (self.full_at as f64 / SR as f64 - ws[j].te) >= SURE;
+            if !heard || !self.prev_ends.iter().any(|(te, w)| (te - ws[j].te).abs() < 0.12 && *w == norm(&ws[j].w)) {
+                return;
+            }
             let cut = at(j);
             self.freeze(j + 1, cut, SR);
             return;
@@ -476,14 +477,6 @@ impl<'m> Session<'m> {
                 let cut = at(j);
                 self.freeze(j + 1, cut, CTX);
             }
-        }
-        // a region past the bound that the model wrote no words on is dropped, as end_sentence drops a noise the VAD
-        // took for speech: left open, every re-decode would cover all the audio since the session started
-        let silent = silent_past_bound(self.dec_len, words);
-        if silent {
-            self.open0 = self.pos - FR;
-            self.ctx_len = 0;
-            self.trim();
         }
     }
 
@@ -502,14 +495,7 @@ impl<'m> Session<'m> {
         self.spoke = false;
         self.unfinished = false;
         self.turn0 = self.pos;
-        let Some(last) = self.open.last_mut() else {
-            // nothing said (a noise the VAD took for speech): done with this audio, as in file mode; left in the open
-            // region, it would be decoded again with the next sentence, and the model writes words on it
-            self.open0 = self.pos - FR;
-            self.ctx_len = 0;
-            self.trim();
-            return;
-        };
+        let Some(last) = self.open.last_mut() else { return };
         if !is_end(&last.w, &self.m.asr.langs[self.lang]) {
             last.w = crate::compat::cat_char(trim_trail(&last.w, &self.m.asr.langs[self.lang]), end_mark(&self.m.asr.langs[self.lang]));
         }
@@ -629,36 +615,14 @@ impl<'m> Session<'m> {
         }
         // at most ~1/3 of real time on re-decodes (1/4 in low_cpu): the next one waits for 2x (3x) the audio the last one took
         let refresh = if self.opt.low_cpu { REFRESH * 2 } else { REFRESH };
-        // not on the first moments of a sound: the model guesses whole words from 40 ms of it
-        let onset = voiced && self.vf.iter().rev().take(ONSET).any(|v| !v);
-        if should_redecode(
-            self.full_dirty,
-            onset,
-            self.pos - self.open0,
-            self.pos - self.full_at,
-            self.gap,
-            self.quiet,
-            refresh,
-        ) {
+        if self.full_dirty
+            && (self.pos - self.full_at) as f64 >= self.gap
+            && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh)
+        {
             self.redecode(false);
         }
         self.display();
     }
-}
-
-/// Whether `frame` should trigger a live re-decode. Once the open region reaches `CAP`, stop waiting for an
-/// unbounded adaptive `gap` after `CAP / 4` of new audio so a slow device keeps committing instead of growing memory.
-fn should_redecode(
-    full_dirty: bool,
-    onset: bool,
-    open_len: i64,
-    since_full: i64,
-    gap: f64,
-    quiet: i64,
-    refresh: i64,
-) -> bool {
-    let overdue = open_len >= CAP && since_full >= CAP / 4;
-    full_dirty && !onset && (overdue || since_full as f64 >= gap) && (quiet >= PAUSE || since_full >= refresh)
 }
 
 /// What a full pass sees of frames starting at frame `a`: silence before the first speech cut to 1 s, pauses over
@@ -689,31 +653,12 @@ pub(crate) fn compress(fr: &[f32], v: &[bool], a: i64) -> (Vec<f32>, Vec<i64>) {
         }
         i = j;
     }
-    // Guarantee at least LEAD_MIN frames of quiet before the first voiced frame; clamp padded frame indices to the
-    // first kept real frame so `map` never goes negative (which would wrap `as u32`) or before `open0`.
-    let pad = match first {
-        Some(f) => LEAD_MIN.saturating_sub(keep.iter().position(|&k| k >= f).unwrap_or(keep.len())),
-        None => 0,
-    };
-    let mut x = Vec::with_capacity((pad + keep.len()) * FR as usize + TAIL);
-    x.resize(pad * FR as usize, 0.0);
+    let mut x = Vec::with_capacity(keep.len() * FR as usize + TAIL);
     for &k in &keep {
         x.extend_from_slice(&fr[k * FR as usize..(k + 1) * FR as usize]);
     }
     x.resize(x.len() + TAIL, 0.0);
-    let first_frame = a + keep.first().copied().unwrap_or(0) as i64;
-    let map = core::iter::repeat(first_frame).take(pad).chain(keep.into_iter().map(|k| a + k as i64)).collect();
-    (x, map)
-}
-
-/// The sentence end to cut at. It must be sure: the next sentence has started, the re-decode heard SURE of audio after it
-/// (up to `heard`, s), and the re-decode before wrote it there too (`prev`). One over a short stretch can end a sentence
-/// at a pause that more audio shows to go on; the open text is on screen either way. Normally only the last end is tried,
-/// `past_cap` the earlier ones too: in a lively talk the last one changes with every re-decode, and nothing would be cut.
-fn sentence_cut(ws: &[W], prev: &[(f64, String)], heard: f64, past_cap: bool, lang: &crate::model::LangInfo) -> Option<usize> {
-    let sure = |&j: &usize| heard - ws[j].te >= SURE && prev.iter().any(|(te, w)| (te - ws[j].te).abs() < 0.12 && *w == norm(&ws[j].w));
-    let mut ends = (0..ws.len().saturating_sub(1)).rev().filter(|&j| is_end(&ws[j].w, lang));
-    if past_cap { ends.find(sure) } else { ends.next().filter(sure) }
+    (x, keep.into_iter().map(|k| a + k as i64).collect())
 }
 
 /// Index j of the longest gap between word j and j + 1.
@@ -742,67 +687,11 @@ pub(crate) fn close(w: &str, finished: bool, lang: &crate::model::LangInfo) -> S
     if finished { crate::compat::cat_char(base, end_mark(lang)) } else { crate::compat::cat2(base, "...") }
 }
 
-fn keep_open_word(w: &W, cut: f64, last_frozen: &[(f64, String)]) -> bool {
-    w.t >= cut
-        || (w.t >= cut - CUT_SKEW && !last_frozen.iter().any(|(_, f)| *f == norm(&w.w)))
-}
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::LangInfo;
-
-    /// An unsure last sentence end holds the cut back, but not past CAP: then the last sure one is taken.
-    #[test]
-    fn sentence_cut_past_cap() {
-        let en = LangInfo::new("en");
-        let ws: Vec<W> = [("One.", 2.0), ("two", 4.0), ("three.", 6.0), ("Four.", 21.0), ("five", 22.0)].map(|(w, te)| W { w: w.into(), t: te - 0.2, te, ..W::default() }).into();
-        let prev = |l: &[(f64, &str)]| l.iter().map(|&(te, w)| (te, norm(w))).collect::<Vec<_>>();
-        let cut = |p: &[(f64, &str)], heard, past_cap| sentence_cut(&ws, &prev(p), heard, past_cap, &en);
-        let all = [(2.0, "One."), (6.05, "three."), (21.0, "Four.")];
-        assert_eq!((cut(&all, 23.0, false), cut(&all, 23.0, true)), (Some(3), Some(3)));
-        assert_eq!((cut(&all, 22.0, false), cut(&all, 22.0, true)), (None, Some(2))); // the last one not heard out
-        assert_eq!((cut(&all[..2], 23.0, false), cut(&all[..2], 23.0, true)), (None, Some(2))); // or new
-        assert_eq!(cut(&[(6.5, "three."), (2.0, "On.")], 23.0, true), None); // moved, another word
-        assert_eq!(cut(&[], 23.0, true), None);
-    }
-
-    /// The bound on a region the model writes nothing on: it fires only past CAP and only with no words at all, so a
-    /// region that has words keeps the pause cut above it.
-    #[test]
-    fn silent_region_bound() {
-        assert!(!silent_past_bound(0, 0));
-        assert!(!silent_past_bound(CAP, 0));
-        assert!(silent_past_bound(CAP + FR, 0));
-        assert!(!silent_past_bound(CAP + FR, 1));
-        assert!(!silent_past_bound(CAP + FR, 5));
-    }
-
-    #[test]
-    fn compress_pads_short_lead_without_negative_frames() {
-        let fr = vec![0.0; 20 * FR as usize];
-        let mut v = vec![true; 20];
-        let (x, map) = compress(&fr, &v, 0);
-        assert_eq!(x.len(), (LEAD_MIN + 20) * FR as usize + TAIL);
-        assert_eq!(map.len(), LEAD_MIN + 20);
-        assert!(map[..LEAD_MIN].iter().all(|&f| f == 0));
-        assert_eq!(map[LEAD_MIN], 0);
-        assert_eq!(map[LEAD_MIN + 1], 1);
-        v[..2].fill(false);
-        let (x, map) = compress(&fr, &v, 174);
-        assert_eq!(x.len(), (6 + 20) * FR as usize + TAIL);
-        assert!(map[..6].iter().all(|&f| f == 174));
-        assert_eq!(map[6], 174);
-        assert_eq!(map[8], 176);
-        v[..10].fill(false);
-        let (x, map) = compress(&fr, &v, 100);
-        assert_eq!(x.len(), 20 * FR as usize + TAIL);
-        assert_eq!(map[0], 100);
-        let (x, map) = compress(&fr, &vec![false; 20], 0);
-        assert_eq!(x.len(), 20 * FR as usize + TAIL);
-        assert_eq!(map.len(), 20);
-    }
 
     /// The end-of-turn rules' marks: no mark or a plain full stop is closed ("..." or the full stop); ? ! "..." stay;
     /// Khmer is never closed.
@@ -820,41 +709,5 @@ mod tests {
         for w in ["ទៅ", "ទៅ។"] {
             assert!(!open_end(w, &km), "{w}");
         }
-    }
-
-    #[test]
-    fn overdue_redecode_does_not_wait_for_unbounded_gap() {
-        let huge_gap = (80 * SR) as f64;
-        // Below CAP, still honors adaptive gap.
-        assert!(!should_redecode(true, false, CAP - 1, CAP / 4, huge_gap, 0, REFRESH));
-        // At CAP, waits until CAP / 4 of new audio arrives since the last full pass.
-        assert!(!should_redecode(true, false, CAP, CAP / 4 - 1, huge_gap, 0, REFRESH));
-        assert!(should_redecode(true, false, CAP, CAP / 4, huge_gap, 0, REFRESH));
-        // Still respects dirty and onset guards.
-        assert!(!should_redecode(false, false, CAP, CAP / 4, huge_gap, 0, REFRESH));
-        assert!(!should_redecode(true, true, CAP, CAP / 4, huge_gap, 0, REFRESH));
-    }
-
-    fn sample_word(w: &str, t: f64) -> W {
-        W {
-            w: w.into(),
-            t,
-            te: t,
-            ..W::default()
-        }
-    }
-
-    #[test]
-    fn keeps_first_word_slightly_before_sentence_cut() {
-        let frozen = vec![(5.0, norm("sentence."))];
-        assert!(keep_open_word(&sample_word("Am", 5.08), 5.10, &frozen));
-        assert!(keep_open_word(&sample_word("next", 5.10), 5.10, &frozen));
-        assert!(!keep_open_word(&sample_word("old", 4.80), 5.10, &frozen));
-    }
-
-    #[test]
-    fn does_not_reintroduce_recent_frozen_word() {
-        let frozen = vec![(5.0, norm("Am"))];
-        assert!(!keep_open_word(&sample_word("Am", 5.08), 5.10, &frozen));
     }
 }

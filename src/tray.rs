@@ -72,13 +72,6 @@ pub fn run() {
         fatal(&models_missing_message(settings.ui_language, &models));
         return;
     }
-    if settings.language == Language::Auto && !models.join("tinylid.bin").is_file() {
-        fatal(&language_detector_missing_message(
-            settings.ui_language,
-            &models,
-        ));
-        return;
-    }
 
     // Only one tray instance may listen for the hotkey.
     let mutex_name = wide(MUTEX_NAME);
@@ -155,19 +148,6 @@ fn models_missing_message(ui: UiLanguage, models: &std::path::Path) -> String {
         ),
         UiLanguage::English => format!(
             "Model files were not found in \"{}\".\nPlease reinstall TinyDictate.",
-            models.display()
-        ),
-    }
-}
-
-fn language_detector_missing_message(ui: UiLanguage, models: &std::path::Path) -> String {
-    match ui {
-        UiLanguage::Persian => format!(
-            "فایل تشخیص زبان (tinylid.bin) در «{}» پیدا نشد.\nبرای حالت تشخیص خودکار این فایل لازم است.",
-            models.display()
-        ),
-        UiLanguage::English => format!(
-            "The language detector (tinylid.bin) was not found in \"{}\".\nIt is required for automatic language detection.",
             models.display()
         ),
     }

@@ -80,7 +80,8 @@ impl Hotkey {
 }
 
 /// Spoken language the bundled TinyASR model is asked to recognize.
-/// `Auto` lets the worker detect Persian vs English per dictation with tinylid.
+/// `Auto` lets the worker decode both bundled languages (fa + en) and keep the
+/// transcript the model is surest of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     Auto,
@@ -145,7 +146,7 @@ pub struct Settings {
     pub overlay: bool,
     /// Language of the tray menu, overlay status and notifications.
     pub ui_language: UiLanguage,
-    /// Last language `auto` mode was confident about (also the next fallback).
+    // Last language auto mode ended in (also the next starting language).
     pub auto_last_lang: Language,
 }
 

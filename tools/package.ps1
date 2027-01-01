@@ -7,7 +7,7 @@
 # /releases/latest/download/<asset>, so they keep working for every release.
 #
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Version 0.3.1] [-Iscc path\to\ISCC.exe]
+#   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Version 0.4.0] [-Iscc path\to\ISCC.exe]
 # The release exe must already be built: cargo build --release --offline
 param(
     [string] $Version = '',
