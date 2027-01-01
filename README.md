@@ -1,8 +1,40 @@
+<div align="center">
+
 # TinyDictate
 
-**Lightweight, fully offline push-to-talk dictation for Windows** — Persian, English, or automatic language detection — built in Rust on [TinyASR](https://github.com/dkaraush/tinyasr).
+</div>
 
-Persian version of this document: [README.fa.md](README.fa.md)
+<p align="center">
+  <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest"><img src="https://img.shields.io/github/v/release/ErfanSH78/TinyDictate?style=flat-square&label=release" alt="Latest GitHub release"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows_10%2F11_x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/Size%2FStack-~2.5_MB_idle_%C2%B7_Rust_%2F_Win32_%C2%B7_100%25_Offline-2b3137?style=flat-square" alt="~2.5 MB idle · Rust / Win32 · 100% Offline">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <strong>TinyDictate</strong> is a lightweight, fully offline push-to-talk dictation app for Windows — Persian, English, and automatic language detection — built in Rust/Win32 on <strong>TinyASR</strong>, with an English/فارسی interface and a ~2.5 MB idle tray footprint.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Setup-x64.exe">
+    <img src="https://img.shields.io/badge/Download_Installer-Recommended-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download Installer (Recommended)">
+  </a>
+  <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Portable-x64.zip">
+    <img src="https://img.shields.io/badge/Download_Portable-.ZIP_~37_MB-0969da?style=for-the-badge&logo=windows&logoColor=white" alt="Download Portable (.ZIP ~37 MB)">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest"><strong>Windows 10/11 (64-bit) · Microphone required · No admin rights required · English &amp; فارسی UI · All releases &amp; SHA-256 checksums</strong></a>
+</p>
+
+<p align="center">Persian version of this document: <a href="README.fa.md">README.fa.md</a></p>
+
+## Download & install notes
+
+- **Installer (recommended):** [`TinyDictate-Setup-x64.exe`](https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Setup-x64.exe) — the first dialog asks for **English or فارسی**, which also sets the app's interface language. Per-user install to `%LOCALAPPDATA%\Programs\TinyDictate` with no admin/UAC prompt, optional Start with Windows (checked by default) and desktop shortcut, and safe upgrades that keep your settings.
+- **Portable:** [`TinyDictate-Portable-x64.zip`](https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Portable-x64.zip) — extract anywhere and run `tinydictate.exe`; the bundled `config.txt` defaults to the English interface, `F9`, auto language detection and the live overlay.
+- **Windows SmartScreen:** this is an unsigned open-source app. If Windows shows "Windows protected your PC", click **More info** → **Run anyway**. For extra confidence, compare your download's SHA-256 with [SHA256SUMS.txt](https://github.com/ErfanSH78/TinyDictate/releases/latest/download/SHA256SUMS.txt) first: `Get-FileHash -Algorithm SHA256 .\TinyDictate-Setup-x64.exe` (use `TinyDictate-Portable-x64.zip` for the portable build).
 
 ## Features
 
@@ -21,13 +53,13 @@ Download the latest release from the [Releases page](https://github.com/ErfanSH7
 
 | Asset | Purpose |
 | --- | --- |
-| `TinyDictate-Setup-<version>.exe` | Recommended installer for Windows 10/11 x64 |
-| `TinyDictate-Portable-<version>.zip` | Portable folder, no installation |
+| `TinyDictate-Setup-x64.exe` | Recommended installer for Windows 10/11 x64 |
+| `TinyDictate-Portable-x64.zip` | Portable folder, no installation |
 | `SHA256SUMS.txt` | SHA-256 checksums for both downloads |
 
 ### Installer
 
-1. Run `TinyDictate-Setup-<version>.exe`.
+1. Run `TinyDictate-Setup-x64.exe`.
 2. The **first dialog asks you to choose a setup language** (English or فارسی). This choice also sets the app's interface language.
 3. Install for the current user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\TinyDictate`.
 4. Optional tasks:
@@ -52,8 +84,8 @@ Existing settings are preserved on upgrade; only `ui_language` is updated to the
 Silent install (useful for scripts):
 
 ```powershell
-TinyDictate-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=english
-TinyDictate-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=persian
+TinyDictate-Setup-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=english
+TinyDictate-Setup-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=persian
 ```
 
 `/DIR="D:\Apps\TinyDictate"` overrides the target folder.
@@ -132,7 +164,7 @@ cargo build --release --offline
 powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Iscc "C:\Path\To\Inno Setup 6\ISCC.exe"
 ```
 
-This produces `dist\TinyDictate-Setup-<version>.exe`, `dist\TinyDictate-Portable-<version>.zip` and `dist\SHA256SUMS.txt`.
+This produces `dist\TinyDictate-Setup-x64.exe`, `dist\TinyDictate-Portable-x64.zip` and `dist\SHA256SUMS.txt`. The asset names are intentionally version-independent so the README's `/releases/latest/download/...` buttons keep working for every release; the version lives in `Cargo.toml`, the installer metadata and the release tag/title.
 
 ### Tests
 

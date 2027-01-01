@@ -60,11 +60,21 @@ jobs:
           $version = $match.Matches[0].Groups[1].Value
           $tag = "v$version"
           $assets = @(
-            "dist/TinyDictate-Setup-$version.exe",
-            "dist/TinyDictate-Portable-$version.zip",
+            "dist/TinyDictate-Setup-x64.exe",
+            "dist/TinyDictate-Portable-x64.zip",
             "dist/SHA256SUMS.txt"
           )
           foreach ($asset in $assets) {
             if (-not (Test-Path $asset)) { throw "Missing release asset: $asset" }
           }
-          gh release create $tag @assets --verify-tag --title "TinyDictate $tag" --generate-notes
+          $published = $false
+          for ($attempt = 1; $attempt -le 3 -and -not $published; $attempt++) {
+            gh release create $tag @assets --verify-tag --title "TinyDictate $tag" --generate-notes
+            if ($LASTEXITCODE -eq 0) {
+              $published = $true
+            } elseif ($attempt -lt 3) {
+              Write-Host "gh release create failed (attempt $attempt); retrying in 10s..."
+              Start-Sleep -Seconds 10
+            }
+          }
+          if (-not $published) { throw "gh release create failed after 3 attempts" }

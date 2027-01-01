@@ -308,3 +308,12 @@ CPU: Intel Core Ultra 7 265K؛ GPU: RTX 4080 SUPER (استفاده نشده — 
 - `tools/build.ps1` دیگر به مسیر ثابت وابسته نیست: Developer Prompt موجود، `TINYDICTATE_MSVC_ROOT`/`TINYDICTATE_SDK_ROOT`، `vswhere`/`VsDevCmd.bat` یا ابزار محلی `D:\tools\msvc` را به ترتیب امتحان می‌کند.
 - GitHub Actions: `.github/workflows/ci.yml` روی push/PR تست fmt، clippy (`-D warnings`) و `cargo test --offline` را اجرا می‌کند؛ `.github/workflows/release.yml` با تگ `v*` نسخهٔ Cargo را با تگ چک می‌کند، تست/بیلد آفلاین می‌گیرد، Inno Setup 6.7.3 را با SHA-256 ثابت نصب می‌کند، بسته‌ها را می‌سازد و Release را با `gh release create` منتشر می‌کند.
 - مستندات عمومی: `README.md` انگلیسی (صفحهٔ اصلی مخزن)، `README.fa.md` فارسی، مجوز MIT در `LICENSE`، و مجوز مدل‌ها/ابزارها در `THIRD_PARTY_NOTICES.txt` و `licenses\`.
+
+---
+
+## ۱۶. نسخهٔ ۰٫۲٫۱ — صفحهٔ اصلی README و نام‌های پایدار دارایی‌ها
+
+- **صفحهٔ اصلی README (الگوی OpenEngine):** عنوان وسط‌چین، ردیف نشان‌های lat-square (نسخهٔ پویا از img.shields.io/github/v/release/...، پلتفرم Windows 10/11 x64، «~2.5 MB idle · Rust / Win32 · 100% Offline»، مجوز MIT)، یک پاراگراف معرفی وسط‌چین، دو دکمهٔ or-the-badge برای دانلود مستقیم نصب‌کننده (سبز، Recommended) و نسخهٔ Portable (آبی، .ZIP ~37 MB)، خط نیازمندی‌ها/چک‌سام‌ها و بخش «Download & install notes» با راهنمای SmartScreen و دستور Get-FileHash. نسخهٔ فارسی (README.fa.md) هم همین ساختار را دارد.
+- **نام دارایی‌های پایدار:** خروجی‌های بسته‌بندی از این نسخه ثابت هستند: TinyDictate-Setup-x64.exe، TinyDictate-Portable-x64.zip و SHA256SUMS.txt. شمارهٔ نسخه دیگر داخل نام فایل نیست؛ در Cargo.toml، AppVersion نصب‌کننده، عنوان Release و تگ X.Y.Z نگه داشته می‌شود. به این ترتیب لینک‌های eleases/latest/download/TinyDictate-Setup-x64.exe و .../TinyDictate-Portable-x64.zip در README برای همهٔ نسخه‌های بعدی کار می‌کنند.
+- installer/TinyDictate.iss مقدار OutputBaseFilename=TinyDictate-Setup-x64 دارد؛ 	ools/package.ps1 همان دو نام ثابت را می‌سازد و SHA256SUMS.txt را برای آن‌ها تولید می‌کند؛ .github/workflows/release.yml همین سه فایل را آپلود می‌کند و انتشار Release را تا ۳ بار در صورت خطای موقت GitHub API تکرار می‌کند.
+- نسخهٔ ۰٫۲٫۱ یک نسخهٔ patch مستندات/بسته‌بندی است؛ کد برنامه تغییری نکرده است. دارایی‌های نسخهٔ ۰٫۲٫۰ (با نام‌های نسخه‌دار) دست‌نخورده باقی مانده‌اند.

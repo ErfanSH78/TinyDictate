@@ -1,12 +1,13 @@
 ; TinyDictate Inno Setup 6 installer script.
-; Build with tools\package.ps1 (passes AppVersion and OutputDir) or:
-;   ISCC.exe /DAppVersion=0.2.0 /DOutputDir=..\dist installer\TinyDictate.iss
+; Build with tools\package.ps1 (passes AppVersion and OutputDir), which emits
+; the stable asset name dist\TinyDictate-Setup-x64.exe so README links under
+; /releases/latest/download/ keep working across versions.
 ;
 ; The setup asks the user to pick a language first (English / فارسی) and
 ; writes the chosen interface language into config.txt as ui_language=en|fa.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\dist"
@@ -32,7 +33,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
-OutputBaseFilename=TinyDictate-Setup-{#AppVersion}
+OutputBaseFilename=TinyDictate-Setup-x64
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\tinydictate.exe
 UninstallDisplayName={#MyAppName}

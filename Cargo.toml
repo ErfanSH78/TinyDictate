@@ -1,6 +1,6 @@
 [package]
 name = "tinydictate"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Lightweight offline push-to-talk Persian/English dictation with TinyASR"
 repository = "https://github.com/ErfanSH78/TinyDictate"

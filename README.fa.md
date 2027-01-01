@@ -1,8 +1,40 @@
+<div align="center">
+
 # TinyDictate
 
-**دیکتهٔ صوتی فوق‌سبک و کاملاً آفلاین برای ویندوز** — فارسی، انگلیسی یا تشخیص خودکار زبان — ساخته‌شده با Rust و [TinyASR](https://github.com/dkaraush/tinyasr).
+</div>
 
-نسخهٔ انگلیسی مستندات: [README.md](README.md)
+<p align="center">
+  <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest"><img src="https://img.shields.io/github/v/release/ErfanSH78/TinyDictate?style=flat-square&label=release" alt="آخرین نسخهٔ GitHub"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows_10%2F11_x64-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/Size%2FStack-~2.5_MB_idle_%C2%B7_Rust_%2F_Win32_%C2%B7_100%25_Offline-2b3137?style=flat-square" alt="~2.5 MB idle · Rust / Win32 · 100% Offline">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=flat-square" alt="مجوز MIT"></a>
+</p>
+
+<p align="center">
+  <strong>TinyDictate</strong> یک اپلیکیشن دیکتهٔ صوتی فوق‌سبک و کاملاً آفلاین برای ویندوز است — فارسی، انگلیسی و تشخیص خودکار زبان — ساخته‌شده با Rust/Win32 روی <strong>TinyASR</strong>، با رابط دوزبانهٔ English/فارسی و مصرف حدود ۲٫۵ مگابایت در حالت بیکاری.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Setup-x64.exe">
+    <img src="https://img.shields.io/badge/Download_Installer-Recommended-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="دانلود نصب‌کننده (پیشنهادی)">
+  </a>
+  <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Portable-x64.zip">
+    <img src="https://img.shields.io/badge/Download_Portable-.ZIP_~37_MB-0969da?style=for-the-badge&logo=windows&logoColor=white" alt="دانلود نسخهٔ Portable (ZIP ~37 MB)">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ErfanSH78/TinyDictate/releases/latest"><strong>ویندوز ۱۰/۱۱ (۶۴بیتی) · نیاز به میکروفون · بدون نیاز به دسترسی Administrator · رابط English &amp; فارسی · همهٔ نسخه‌ها و SHA-256 checksums</strong></a>
+</p>
+
+<p align="center">نسخهٔ انگلیسی مستندات: <a href="README.md">README.md</a></p>
+
+## دانلود و نکات نصب
+
+- **نصب‌کننده (پیشنهادی):** [`TinyDictate-Setup-x64.exe`](https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Setup-x64.exe) — اولین پنجره زبان نصب را می‌پرسد (**English یا فارسی**) و همان زبان رابط برنامه می‌شود. نصب per-user در `%LOCALAPPDATA%\Programs\TinyDictate` بدون UAC، با گزینهٔ «اجرای خودکار با ویندوز» (پیش‌فرض تیک‌دار) و میان‌بر دسکتاپ اختیاری؛ به‌روزرسانی تنظیمات شما را حفظ می‌کند.
+- **نسخهٔ Portable:** [`TinyDictate-Portable-x64.zip`](https://github.com/ErfanSH78/TinyDictate/releases/latest/download/TinyDictate-Portable-x64.zip) — در هر مسیری استخراج کنید و `tinydictate.exe` را اجرا کنید؛ `config.txt` همراه آن رابط انگلیسی، کلید `F9`، تشخیص خودکار زبان و Overlay را فعال دارد.
+- **Windows SmartScreen:** این برنامهٔ متن‌باز امضای دیجیتال ندارد. اگر ویندوز پیام «Windows protected your PC» را نشان داد، روی **More info** → **Run anyway** کلیک کنید. برای اطمینان بیشتر، SHA-256 دانلود خود را با [SHA256SUMS.txt](https://github.com/ErfanSH78/TinyDictate/releases/latest/download/SHA256SUMS.txt) مقایسه کنید: `Get-FileHash -Algorithm SHA256 .\TinyDictate-Setup-x64.exe` (برای نسخهٔ Portable: `TinyDictate-Portable-x64.zip`).
 
 ## ویژگی‌ها
 
@@ -21,13 +53,13 @@
 
 | فایل | کاربرد |
 | --- | --- |
-| `TinyDictate-Setup-<version>.exe` | نصب‌کنندهٔ پیشنهادی برای ویندوز ۱۰/۱۱ ۶۴بیتی |
-| `TinyDictate-Portable-<version>.zip` | نسخهٔ قابل حمل بدون نصب |
+| `TinyDictate-Setup-x64.exe` | نصب‌کنندهٔ پیشنهادی برای ویندوز ۱۰/۱۱ ۶۴بیتی |
+| `TinyDictate-Portable-x64.zip` | نسخهٔ قابل حمل بدون نصب |
 | `SHA256SUMS.txt` | چک‌سام SHA-256 هر دو فایل |
 
 ### نصب‌کننده (Installer)
 
-1. فایل `TinyDictate-Setup-<version>.exe` را اجرا کنید.
+1. فایل `TinyDictate-Setup-x64.exe` را اجرا کنید.
 2. **اولین پنجره از شما زبان نصب را می‌پرسد** (English یا فارسی). همین انتخاب، زبان رابط برنامه هم می‌شود.
 3. نصب فقط برای کاربر جاری انجام می‌شود (بدون درخواست UAC) در مسیر `%LOCALAPPDATA%\Programs\TinyDictate`.
 4. کارهای اختیاری:
@@ -52,8 +84,8 @@ ui_language=en
 نصب خودکار (Silent) برای اسکریپت‌ها:
 
 ```powershell
-TinyDictate-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=english
-TinyDictate-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=persian
+TinyDictate-Setup-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=english
+TinyDictate-Setup-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=persian
 ```
 
 با `/DIR="D:\Apps\TinyDictate"` می‌توان مقصد را عوض کرد.
@@ -132,7 +164,7 @@ cargo build --release --offline
 powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Iscc "C:\Path\To\Inno Setup 6\ISCC.exe"
 ```
 
-خروجی‌ها در `dist\`: `TinyDictate-Setup-<version>.exe`، `TinyDictate-Portable-<version>.zip` و `SHA256SUMS.txt`.
+خروجی‌ها در `dist\`: `TinyDictate-Setup-x64.exe`، `TinyDictate-Portable-x64.zip` و `SHA256SUMS.txt`. نام فایل‌ها عمداً مستقل از نسخه است تا دکمه‌های README با مسیر `/releases/latest/download/...` در همهٔ نسخه‌ها کار کنند؛ شمارهٔ نسخه در `Cargo.toml`، اطلاعات نصب‌کننده و تگ/عنوان Release قرار دارد.
 
 ### تست‌ها
 

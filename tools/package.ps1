@@ -1,10 +1,13 @@
 # Packages the release assets into dist\:
-#   TinyDictate-Setup-<version>.exe   (Inno Setup installer, English/Persian)
-#   TinyDictate-Portable-<version>.zip
+#   TinyDictate-Setup-x64.exe      (Inno Setup installer, English/Persian)
+#   TinyDictate-Portable-x64.zip
 #   SHA256SUMS.txt
 #
+# Asset names are version-independent on purpose: README buttons point at
+# /releases/latest/download/<asset>, so they keep working for every release.
+#
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Version 0.2.0] [-Iscc path\to\ISCC.exe]
+#   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Version 0.2.1] [-Iscc path\to\ISCC.exe]
 # The release exe must already be built: cargo build --release --offline
 param(
     [string] $Version = '',
@@ -51,12 +54,13 @@ if (-not $Iscc -or -not (Test-Path $Iscc)) {
     throw 'ISCC.exe not found. Install Inno Setup 6 or pass -Iscc <path>.'
 }
 
-$stage = Join-Path $Dist "TinyDictate-Portable-$Version"
-$zip = Join-Path $Dist "TinyDictate-Portable-$Version.zip"
-$setup = Join-Path $Dist "TinyDictate-Setup-$Version.exe"
+$stage = Join-Path $Dist '_portable-stage'
+$zip = Join-Path $Dist 'TinyDictate-Portable-x64.zip'
+$setup = Join-Path $Dist 'TinyDictate-Setup-x64.exe'
 
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 if (Test-Path $zip) { Remove-Item -Force $zip }
+if (Test-Path $setup) { Remove-Item -Force $setup }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 Copy-Item $exe (Join-Path $stage 'tinydictate.exe')
