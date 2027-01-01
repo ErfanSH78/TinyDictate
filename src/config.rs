@@ -116,6 +116,14 @@ impl Language {
         self.code()
     }
 
+    /// Static language code used as the worker's `auto` fallback (`fa` or `en`).
+    pub fn fallback_code(self) -> &'static str {
+        match self {
+            Language::English => "en",
+            Language::Auto | Language::Persian => "fa",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Language> {
         match name.trim().to_ascii_lowercase().as_str() {
             "auto" | "automatic" | "detect" => Some(Language::Auto),
@@ -137,6 +145,8 @@ pub struct Settings {
     pub overlay: bool,
     /// Language of the tray menu, overlay status and notifications.
     pub ui_language: UiLanguage,
+    /// Last language `auto` mode was confident about (also the next fallback).
+    pub auto_last_lang: Language,
 }
 
 impl Default for Settings {
@@ -147,6 +157,7 @@ impl Default for Settings {
             idle_unload_sec: DEFAULT_IDLE_UNLOAD_SEC,
             overlay: true,
             ui_language: UiLanguage::Persian,
+            auto_last_lang: Language::Persian,
         }
     }
 }
@@ -183,6 +194,13 @@ pub fn parse_settings(text: &str) -> Settings {
             "ui_language" => {
                 if let Some(language) = UiLanguage::from_name(value) {
                     settings.ui_language = language;
+                }
+            }
+            "auto_last_lang" => {
+                if let Some(language) = Language::from_name(value)
+                    && language != Language::Auto
+                {
+                    settings.auto_last_lang = language;
                 }
             }
             _ => {}
@@ -256,12 +274,13 @@ pub fn load_settings() -> Settings {
 /// Serializes every setting into the flat `key=value` config format.
 fn render_settings(settings: Settings) -> String {
     format!(
-        "hotkey={}\nlanguage={}\nidle_unload_sec={}\noverlay={}\nui_language={}\n",
+        "hotkey={}\nlanguage={}\nidle_unload_sec={}\noverlay={}\nui_language={}\nauto_last_lang={}\n",
         settings.hotkey.name(),
         settings.language.name(),
         settings.idle_unload_sec,
         u8::from(settings.overlay),
         settings.ui_language.code(),
+        settings.auto_last_lang.fallback_code(),
     )
 }
 
@@ -311,30 +330,54 @@ mod tests {
     #[test]
     fn parse_settings_reads_all_fields_and_ignores_junk() {
         let settings = parse_settings(
-            "hotkey=F9\nlanguage=auto\nidle_unload_sec=90\noverlay=0\nui_language=en\nunknown=1\nbroken line\n",
+            "hotkey=F9\nlanguage=auto\nidle_unload_sec=90\noverlay=0\nui_language=en\nauto_last_lang=en\nunknown=1\nbroken line\n",
         );
         assert_eq!(settings.hotkey, Hotkey::F9);
         assert_eq!(settings.language, Language::Auto);
         assert_eq!(settings.idle_unload_sec, 90);
         assert!(!settings.overlay);
         assert_eq!(settings.ui_language, UiLanguage::English);
+        assert_eq!(settings.auto_last_lang, Language::English);
     }
 
     #[test]
-    fn config_without_ui_language_stays_persian_and_round_trips() {
+    fn config_without_new_fields_keeps_persian_defaults_and_round_trips() {
         let old = parse_settings("hotkey=F9\nlanguage=auto\nidle_unload_sec=45\noverlay=1\n");
         assert_eq!(old.ui_language, UiLanguage::Persian);
+        assert_eq!(old.auto_last_lang, Language::Persian);
 
-        let english = Settings {
+        let custom = Settings {
             hotkey: Hotkey::F9,
             language: Language::English,
             idle_unload_sec: 12,
             overlay: false,
             ui_language: UiLanguage::English,
+            auto_last_lang: Language::English,
         };
-        let text = render_settings(english);
+        let text = render_settings(custom);
         assert!(text.contains("ui_language=en\n"));
-        assert_eq!(parse_settings(&text), english);
+        assert!(text.contains("auto_last_lang=en\n"));
+        assert_eq!(parse_settings(&text), custom);
+    }
+
+    #[test]
+    fn auto_last_lang_ignores_auto_and_invalid_values() {
+        assert_eq!(
+            parse_settings("auto_last_lang=auto\n").auto_last_lang,
+            Language::Persian
+        );
+        assert_eq!(
+            parse_settings("auto_last_lang=de\n").auto_last_lang,
+            Language::Persian
+        );
+        assert_eq!(
+            parse_settings("auto_last_lang=en\n").auto_last_lang,
+            Language::English
+        );
+        assert_eq!(
+            parse_settings("auto_last_lang=fa\n").auto_last_lang,
+            Language::Persian
+        );
     }
 
     #[test]

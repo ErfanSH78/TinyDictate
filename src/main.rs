@@ -37,7 +37,8 @@ fn main() -> ExitCode {
                 .get(3)
                 .and_then(|value| value.parse::<u32>().ok())
                 .unwrap_or(config::DEFAULT_IDLE_UNLOAD_SEC);
-            match dictate::run_worker(&models, language, idle_unload_sec) {
+            let auto_fallback = args.get(4).map(String::as_str).unwrap_or("fa");
+            match dictate::run_worker(&models, language, idle_unload_sec, auto_fallback) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("{error}");

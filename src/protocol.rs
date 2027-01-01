@@ -9,6 +9,7 @@
 //! - `P\t<live text>`
 //! - `F\t<final text>`
 //! - `E\t<error message>`
+//! - `L\t<fa|en>` (auto mode was confident about this language; remember it)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -42,6 +43,9 @@ pub enum WorkerMessage {
     Partial(String),
     Final(String),
     Error(String),
+    /// Auto detection was sure enough to remember this spoken language for the
+    /// next dictation (`fa` or `en`).
+    Language(String),
 }
 
 impl WorkerMessage {
@@ -52,6 +56,7 @@ impl WorkerMessage {
             WorkerMessage::Partial(text) => format!("P\t{}", escape_field(text)),
             WorkerMessage::Final(text) => format!("F\t{}", escape_field(text)),
             WorkerMessage::Error(text) => format!("E\t{}", escape_field(text)),
+            WorkerMessage::Language(code) => format!("L\t{}", escape_field(code)),
         }
     }
 }
@@ -68,6 +73,10 @@ pub fn parse_worker_line(line: &str) -> Option<WorkerMessage> {
         "P" => Some(WorkerMessage::Partial(unescape_field(field))),
         "F" => Some(WorkerMessage::Final(unescape_field(field))),
         "E" => Some(WorkerMessage::Error(unescape_field(field))),
+        "L" => {
+            let code = unescape_field(field);
+            matches!(code.as_str(), "fa" | "en").then_some(WorkerMessage::Language(code))
+        }
         _ => None,
     }
 }
@@ -157,10 +166,14 @@ mod tests {
             WorkerMessage::Final("سلام\nدنیا \\ تست".to_string()),
             WorkerMessage::Error("model file missing: x".to_string()),
             WorkerMessage::Final(String::new()),
+            WorkerMessage::Language("en".to_string()),
+            WorkerMessage::Language("fa".to_string()),
         ] {
             let line = message.to_line();
             assert!(!line.contains('\n'));
             assert_eq!(parse_worker_line(&line), Some(message));
         }
+        assert_eq!(parse_worker_line("L\tde"), None);
+        assert_eq!(parse_worker_line("L\t"), None);
     }
 }

@@ -77,7 +77,28 @@ pub fn save_current_settings() {
     let mut settings = config::load_settings();
     settings.hotkey = current();
     settings.language = current_language();
+    // A language picked by hand is also the best fallback for the next auto
+    // dictation (Telegram remembers the last sure/hand-picked language too).
+    if settings.language != Language::Auto {
+        settings.auto_last_lang = settings.language;
+    }
     config::save_settings(settings);
+}
+
+/// Persists the language auto mode was sure about so the next worker starts
+/// from it instead of always falling back to Persian.
+fn remember_auto_language(code: &str) {
+    let Some(language) = Language::from_name(code) else {
+        return;
+    };
+    if language == Language::Auto {
+        return;
+    }
+    let mut settings = config::load_settings();
+    if settings.auto_last_lang != language {
+        settings.auto_last_lang = language;
+        config::save_settings(settings);
+    }
 }
 
 /// Events handled by the controller thread.
@@ -364,6 +385,7 @@ impl Controller {
             WorkerMessage::Error(message) => {
                 self.worker_error = Some(message);
             }
+            WorkerMessage::Language(language) => remember_auto_language(&language),
         }
     }
 
@@ -419,12 +441,14 @@ impl Controller {
 
     fn spawn_worker(&mut self) -> Result<(), String> {
         let lang = current_language().code();
+        let auto_fallback = config::load_settings().auto_last_lang.fallback_code();
         let mut command = Command::new(&self.exe);
         command
             .arg("--worker")
             .arg(&self.models_dir)
             .arg(lang)
             .arg(self.idle_unload_sec.to_string())
+            .arg(auto_fallback)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

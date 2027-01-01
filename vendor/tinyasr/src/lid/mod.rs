@@ -94,6 +94,95 @@ const VAD_MIN_SPEECH: usize = SAMPLE_RATE as usize / 4; // 250 ms
 const VAD_MIN_SILENCE: usize = SAMPLE_RATE as usize / 10; // 100 ms
 const VAD_PAD: usize = SAMPLE_RATE as usize / 5; // 200 ms
 
+/// Incremental speech meter for streaming audio: feeds arbitrary chunks through
+/// the same Silero VAD as [`Model::speech_ranges`] and tracks how many samples
+/// were voiced and how long the trailing silence has been. Hosts use it for
+/// speech-time checkpoints and pause boundaries without re-running VAD on the
+/// whole buffer every tick.
+pub struct SpeechMeter<'a> {
+    vad: &'a crate::Vad,
+    state: crate::VadState,
+    pending: Vec<f32>,
+    processed: usize,
+    total: usize,
+    speech_samples: usize,
+    last_voiced_end: usize,
+    in_speech: bool,
+    quiet_since: Option<usize>,
+}
+
+impl<'a> SpeechMeter<'a> {
+    fn new(vad: &'a crate::Vad) -> Self {
+        Self {
+            vad,
+            state: crate::VadState::new(),
+            pending: Vec::new(),
+            processed: 0,
+            total: 0,
+            speech_samples: 0,
+            last_voiced_end: 0,
+            in_speech: false,
+            quiet_since: None,
+        }
+    }
+
+    /// Forgets the current segment and starts a fresh stream.
+    pub fn reset(&mut self) {
+        self.state = crate::VadState::new();
+        self.pending.clear();
+        self.processed = 0;
+        self.total = 0;
+        self.speech_samples = 0;
+        self.last_voiced_end = 0;
+        self.in_speech = false;
+        self.quiet_since = None;
+    }
+
+    /// Feeds mono 16 kHz audio of any length.
+    pub fn push(&mut self, audio: &[f32]) {
+        self.total += audio.len();
+        self.pending.extend_from_slice(audio);
+        let chunk = crate::vad::CHUNK;
+        let mut offset = 0;
+        while self.pending.len() - offset >= chunk {
+            let p = self.vad.chunk(&mut self.state, &self.pending[offset..offset + chunk]);
+            let end = self.processed + chunk;
+            if !self.in_speech && p > VAD_ON {
+                self.in_speech = true;
+                self.quiet_since = None;
+            }
+            if self.in_speech {
+                if p > VAD_OFF {
+                    self.quiet_since = None;
+                    self.speech_samples += chunk;
+                    self.last_voiced_end = end;
+                } else {
+                    let quiet = *self.quiet_since.get_or_insert(self.processed);
+                    if end - quiet >= VAD_MIN_SILENCE {
+                        self.in_speech = false;
+                        self.quiet_since = None;
+                    }
+                }
+            }
+            self.processed = end;
+            offset += chunk;
+        }
+        if offset > 0 {
+            self.pending.drain(..offset);
+        }
+    }
+
+    /// Voiced samples so far (Silero VAD above its speech threshold, pauses cut).
+    pub fn speech_samples(&self) -> usize {
+        self.speech_samples
+    }
+
+    /// Trailing non-speech samples since the last voiced VAD chunk.
+    pub fn trailing_silence_samples(&self) -> usize {
+        self.total.saturating_sub(self.last_voiced_end)
+    }
+}
+
 struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
@@ -459,6 +548,12 @@ impl Model {
             out.extend_from_slice(&audio[s..e]);
         }
         Some(out)
+    }
+
+    /// Creates an incremental Silero-VAD speech meter for streaming audio
+    /// (speech duration and trailing silence). None without `set_vad`.
+    pub fn speech_meter(&self) -> Option<SpeechMeter<'_>> {
+        self.vad.as_ref().map(SpeechMeter::new)
     }
 
     /// Lets `predict_parallel` split its bigger steps over up to `threads` threads (1, the default: only the calling

@@ -7,7 +7,7 @@
 # /releases/latest/download/<asset>, so they keep working for every release.
 #
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Version 0.2.1] [-Iscc path\to\ISCC.exe]
+#   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Version 0.3.0] [-Iscc path\to\ISCC.exe]
 # The release exe must already be built: cargo build --release --offline
 param(
     [string] $Version = '',
@@ -77,6 +77,7 @@ $portableConfig = @(
     'idle_unload_sec=45'
     'overlay=1'
     'ui_language=en'
+    'auto_last_lang=en'
 ) -join "`r`n"
 Set-Content -Path (Join-Path $stage 'config.txt') -Value ($portableConfig + "`r`n") -Encoding ascii -NoNewline
 

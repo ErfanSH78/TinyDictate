@@ -7,7 +7,7 @@
 ; writes the chosen interface language into config.txt as ui_language=en|fa.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.1"
+  #define AppVersion "0.3.0"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\dist"
@@ -104,6 +104,7 @@ var
   Lines: TStringList;
   I: Integer;
   Found: Boolean;
+  FoundLang: Boolean;
   UiLine: String;
 begin
   ConfigPath := ExpandConstant('{app}\config.txt');
@@ -128,6 +129,15 @@ begin
       end;
     if not Found then
       Lines.Add(UiLine);
+    { The first auto dictation starts in the setup language's spoken code
+      (fa for Persian setup, en for English setup). Upgrades keep an existing
+      remembered language; old configs without the key get one added. }
+    FoundLang := False;
+    for I := 0 to Lines.Count - 1 do
+      if Pos('auto_last_lang=', Lines[I]) = 1 then
+        FoundLang := True;
+    if not FoundLang then
+      Lines.Add('auto_last_lang=' + ChosenUiCode);
     Lines.SaveToFile(ConfigPath);
   finally
     Lines.Free;
