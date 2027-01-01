@@ -1,0 +1,6 @@
+# Keep vendored crates byte-identical: Cargo verifies their .cargo-checksum.json.
+* text=auto
+vendor/** -text
+*.ico binary
+models/* binary
+installer/languages/Farsi.isl -text

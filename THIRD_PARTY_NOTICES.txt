@@ -1,0 +1,29 @@
+TinyDictate bundles or uses the following third-party components:
+
+1. tinyasr (https://github.com/dkaraush/tinyasr)
+   License: Apache License 2.0 (see licenses/tinyasr-LICENSE)
+   Vendored source: vendor/tinyasr
+
+2. TinyASR speech models (https://huggingface.co/TelegramMessenger/TinyASR)
+   License: Apache License 2.0 (see licenses/TinyASR-MODELS-LICENSE)
+   Files: en-fa.tzf (Persian + English), tinylid.bin (language detection),
+          silero_vad.onnx (voice activity detection), tinypar.tpar (paragraphing)
+
+3. cpal 0.17.3 (https://github.com/RustAudio/cpal)
+   License: Apache-2.0
+
+4. windows-sys 0.61.2, windows 0.62.2 and related Microsoft crates
+   License: MIT OR Apache-2.0
+
+Other transitive Rust dependencies are listed in Cargo.lock and stored in vendor/crates.
+
+Build/packaging tools (not linked into tinydictate.exe):
+
+5. Inno Setup 6 (https://jrsoftware.org/isinfo.php)
+   Copyright (C) 1997-2026 Jordan Russell. All rights reserved.
+   Portions Copyright (C) 2000-2026 Martijn Laan. All rights reserved.
+   License: Inno Setup License (see licenses/Inno-Setup-LICENSE.txt)
+
+6. Farsi.isl (Persian setup translation, installer/languages/Farsi.isl)
+   Source: https://github.com/jrsoftware/issrc/blob/main/Files/Languages/Unofficial/Farsi.isl
+   Translated by Peyman Mohammadi; distributed under the Inno Setup License.
