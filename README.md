@@ -41,7 +41,8 @@
 - **Hold to talk:** hold `F9`, speak, release — the transcript is pasted into the focused application.
 - **Cancel anytime:** press `Esc` while recording or processing to drop the dictation (both key-down and key-up are swallowed so nothing leaks into the target app).
 - **Live overlay:** a click-through, never-focus-stealing overlay appears immediately on key-down, then shows live text while listening and transcribing.
-- **Persian + English + smarter auto-detect:** uses the shared `en-fa.tzf` TinyASR model with a two-stage `auto` mode: pause-delimited segments, Silero-VAD speech-time checkpoints (1/2/5/10/20 s with Telegram's sure thresholds and an 80% no-flip-flop rule), exact full-context final checks, and a route-among dual decode (`fa` + `en`) when tinylid is unsure on a short segment. The last sure language is remembered and starts the next dictation.
+- **Persian + English + stable auto-detect:** `auto` mode streams in the remembered fallback language like a fixed-language dictation (calm live text, no mid-sentence re-decodes or pause resets), then after release runs tinylid `Exact` on the whole capture: a confident verdict re-decodes the full audio once in the right language; an unsure short capture (≤12 s) is decoded in both `fa` and `en` and the more plausible transcript wins. The last sure language is remembered and starts the next dictation.
+- **Quiet microphone support:** input AGC boosts quiet speech up to +18 dB (normal-level speech stays at unity gain), and if Silero VAD misses weak speech the final language check falls back to the normalized raw audio.
 - **English / فارسی interface:** the installer asks which language to use and the app remembers it; the tray menu can switch it at any time. The overlay, tray menu, tooltips and notifications are all localized.
 - **Tiny idle footprint:** the tray process uses about 2.5 MB private memory; models load only in a short-lived warm worker and are unloaded after 45 s idle.
 - **Safe pasting:** checks that focus and modifier keys are safe before injecting `Ctrl+V` (or `Ctrl+Shift+V` in terminals), excludes the temp clipboard text from Win+V history, and restores the previous clipboard only when untouched.
@@ -183,7 +184,7 @@ This produces `dist\TinyDictate-Setup-x64.exe`, `dist\TinyDictate-Portable-x64.z
   - `TINYDICTATE_TEST_FLOOD_BYTES=<n>` — pipe flood test.
 - Debugging / calibration seams:
   - `TINYDICTATE_AUTO_FALLBACK=<fa|en>` — initial fallback for `--transcribe ... auto` (the live worker gets the fallback from `auto_last_lang` in `config.txt`);
-  - `TINYDICTATE_DEBUG=1` — per-checkpoint and per-segment auto-detection logs on stderr.
+  - `TINYDICTATE_DEBUG=1` — final auto-detection logs (VAD speech time, tinylid probabilities, chosen language) on stderr.
 
 Debug commands:
 
@@ -221,7 +222,8 @@ ARCHITECTURE.md      Detailed design notes (Persian; v0.1 sections + v0.2 addend
 - Preset hotkeys only (`RightCtrl`, `RightAlt`, `F8`, `F9`, `F10`, `Pause`); no arbitrary key capture yet.
 - `Ctrl+V` / `SendInput` cannot paste into elevated (Administrator) windows.
 - Clipboard history opt-out formats are respected by Windows, but some third-party clipboard managers may still record the temporary transcript.
-- Auto mode handles short phrases and language switches at pauses well, but a single English word inside a continuous Persian sentence (with no pause) is still decoded in the sentence's main language: TinyASR sessions recognize one language at a time. Pick English/فارسی manually for entirely English dictation if auto ever guesses wrong.
+- Auto mode is strongest on single-language utterances and on remembering the last language you used. If you mix long Persian and English phrases, pause briefly and dictate them as separate presses, or pick Persian/English manually for the language you are speaking. TinyASR sessions recognize one language at a time.
+- **Microphone:** TinyDictate records from the Windows default input device. If accuracy is poor, open **Settings → System → Sound → Input** and make the strongest microphone the default; quiet speech is boosted automatically (AGC up to +18 dB).
 - The overlay is a fixed 720×132 px window and is not per-monitor DPI aware.
 - The binaries are not code-signed, so Windows SmartScreen may show an "unknown publisher" warning on first run.
 

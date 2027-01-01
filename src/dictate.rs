@@ -101,49 +101,61 @@ fn debug_log(message: impl FnOnce() -> String) {
     }
 }
 
-/// Automatic mode processes audio in 20 ms sub-chunks so pause boundaries never
-/// cut a word in the middle.
+/// Processes audio in 20 ms sub-chunks so AGC gain changes stay smooth.
 const AUTO_CHUNK_SAMPLES: usize = SAMPLE_RATE / 50;
-/// Minimum speech before tinylid may switch the active segment language during
-/// streaming, and the probability required at each speech-length step (the
-/// "sure" table from Telegram's tinylid integration): below 1 s detection is
-/// never trusted; later checks hear more and may lower the bar.
-const CHECKPOINTS: [f32; 5] = [1.0, 2.0, 5.0, 10.0, 20.0];
-/// Once a language has been confirmed for the active segment, switching away
-/// from it needs this much confidence (the "no flip-flop" rule). Without it
-/// fa/en detection bounces back and forth mid-sentence.
-const CONFIRMED_SWITCH_THRESHOLD: f32 = 0.80;
-/// Auto mode closes the active segment after this much trailing non-speech once
-/// it has heard enough speech to identify the segment language.
-const SEGMENT_TRAILING_SILENCE: usize = SAMPLE_RATE * 55 / 100; // 0.55 s
-/// Minimum voiced speech in a segment before a pause may close it.
-const MIN_SEGMENT_SPEECH: usize = SAMPLE_RATE; // 1.0 s
 /// Shortest speech accepted for a final language verdict (Telegram: 500 ms).
 const MIN_FINAL_SPEECH_SECS: f32 = 0.5;
-/// Route-among (decoding both languages) is limited to short segments so a long
-/// dictation never pays double CPU at the end.
-const MAX_ROUTE_AMONG_AUDIO_SECS: f32 = 8.0;
+/// Final route-among (decoding both languages) is limited to short dictations
+/// so a long recording never pays double CPU at the end.
+const MAX_ROUTE_AMONG_AUDIO_SECS: f32 = 12.0;
 /// A language must have at least this probability to take part in route-among.
 const ROUTE_AMONG_MIN_PROB: f32 = 0.10;
+/// Raw-audio LID fallback for weak microphones requires at least this RMS after
+/// AGC; pure digital silence / very low background noise is skipped.
+const RAW_LID_MIN_RMS: f32 = 0.003;
 
-/// Confidence required to call `code` sure after `speech_secs` of voiced
-/// speech. `None` below one second: tinylid is not trustworthy there.
-fn sure_threshold(speech_secs: f32) -> Option<f32> {
-    if speech_secs < 1.0 {
-        None
-    } else if speech_secs < 2.0 {
-        Some(0.85)
-    } else if speech_secs < 5.0 {
-        Some(0.75)
-    } else if speech_secs < 10.0 {
-        Some(0.60)
-    } else {
-        Some(0.50)
+fn audio_rms(audio: &[f32]) -> f32 {
+    if audio.is_empty() {
+        return 0.0;
+    }
+    (audio.iter().map(|v| v * v).sum::<f32>() / audio.len() as f32).sqrt()
+}
+
+/// Lightweight input AGC for quiet microphones: raises chunks below the target
+/// RMS while leaving normal-level speech at unity gain. Gain adapts on every
+/// 20 ms chunk (fast on loud onsets, smooth on quiet speech), samples are
+/// clipped to [-1, 1].
+const AGC_TARGET_RMS: f32 = 0.06;
+const AGC_MAX_GAIN: f32 = 8.0;
+const AGC_GATE_RMS: f32 = 0.002;
+
+struct InputAgc {
+    gain: f32,
+}
+
+impl InputAgc {
+    fn new() -> Self {
+        Self { gain: 1.0 }
+    }
+
+    fn process(&mut self, chunk: &[f32]) -> Vec<f32> {
+        if chunk.is_empty() {
+            return Vec::new();
+        }
+        let rms = (chunk.iter().map(|v| v * v).sum::<f32>() / chunk.len() as f32).sqrt();
+        let desired = if rms < AGC_GATE_RMS {
+            1.0
+        } else {
+            (AGC_TARGET_RMS / rms).clamp(1.0, AGC_MAX_GAIN)
+        };
+        self.gain += 0.5 * (desired - self.gain);
+        let gain = self.gain;
+        chunk.iter().map(|v| (v * gain).clamp(-1.0, 1.0)).collect()
     }
 }
 
-/// Final verdict threshold for a segment after the microphone was released:
-/// at least 500 ms of speech, with the bar capped at 60% (50% after 10 s).
+/// Final verdict threshold after the microphone was released: at least 500 ms
+/// of usable speech, with the bar at 60% (50% after 10 s).
 fn final_threshold(speech_secs: f32) -> Option<f32> {
     if speech_secs < MIN_FINAL_SPEECH_SECS {
         None
@@ -154,21 +166,10 @@ fn final_threshold(speech_secs: f32) -> Option<f32> {
     }
 }
 
-/// Probability needed to move to another language. Before the active segment
-/// has confirmed a language the step threshold applies; afterwards the 80%
-/// no-flip-flop rule wins.
-fn switch_threshold(confirmed: bool, step_threshold: f32) -> f32 {
-    if confirmed {
-        CONFIRMED_SWITCH_THRESHOLD
-    } else {
-        step_threshold
-    }
-}
-
 /// tinylid probabilities restricted to the two languages TinyDictate supports.
-/// `other` mass is deliberately left out: `final_threshold` and
-/// `ROUTE_AMONG_MIN_PROB` are meant to see a low top probability when the
-/// speech is neither Persian nor English.
+/// `other` mass is deliberately left out: the final threshold and route-among
+/// gate are meant to see a low top probability when the speech is neither
+/// Persian nor English.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct LanguageProbs {
     fa: f32,
@@ -191,14 +192,13 @@ impl LanguageProbs {
     }
 }
 
-/// Runs tinylid on the speech-only part of `audio` (Silero VAD removes silence
-/// and noise) and restricts the probabilities to `fa` and `en`.
-fn language_probs(detector: &lid::Model, audio: &[f32], mode: lid::Mode) -> Option<LanguageProbs> {
-    let speech = detector.speech(audio)?;
-    if speech.is_empty() {
+/// Runs tinylid on `audio` (already speech-only when VAD worked) and restricts
+/// the probabilities to `fa` and `en`.
+fn probs_for_audio(detector: &lid::Model, audio: &[f32], mode: lid::Mode) -> Option<LanguageProbs> {
+    if audio.is_empty() {
         return None;
     }
-    let all = detector.predict(&speech, mode);
+    let all = detector.predict(audio, mode);
     let restricted = detector.restrict(&all, &["fa", "en"]);
     let mut probs = LanguageProbs::default();
     for (language, probability) in detector.languages().iter().zip(restricted.iter()) {
@@ -209,6 +209,15 @@ fn language_probs(detector: &lid::Model, audio: &[f32], mode: lid::Mode) -> Opti
         }
     }
     (probs.fa > 0.0 || probs.en > 0.0).then_some(probs)
+}
+
+/// Voiced speech duration reported by Silero VAD (used for the final threshold).
+fn vad_speech_seconds(detector: &lid::Model, audio: &[f32]) -> f32 {
+    let Some(ranges) = detector.speech_ranges(audio) else {
+        return 0.0;
+    };
+    let voiced: usize = ranges.iter().map(|(start, end)| end - start).sum();
+    voiced as f32 / SAMPLE_RATE as f32
 }
 
 const PERSIAN_MARKERS: &[&str] = &[
@@ -379,22 +388,6 @@ fn choose_route_among(fa_text: &str, en_text: &str, probs: LanguageProbs) -> &'s
     }
 }
 
-/// Joins finalized segment transcripts with single spaces.
-fn join_segments(segments: &[String]) -> String {
-    let mut out = String::new();
-    for segment in segments {
-        let segment = segment.trim();
-        if segment.is_empty() {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(segment);
-    }
-    out
-}
-
 /// Creates a session in `lang` and feeds it `audio` (without finishing it).
 fn start_with_audio<'m>(
     models: &'m Models,
@@ -414,41 +407,34 @@ fn start_with_audio<'m>(
 /// Result of one `auto` (or fixed-language) dictation.
 struct RecognizerOutput {
     text: String,
-    /// The last language tinylid was sure about during this dictation, if any.
+    /// The language the final tinylid verdict was sure about, if any.
     confirmed_language: Option<&'static str>,
 }
 
-/// Streaming recognizer. In fixed modes it simply wraps one TinyASR session.
-/// In `auto` mode it works on pause-delimited segments:
+/// Streaming recognizer.
 ///
-/// - a segment starts in the remembered fallback language (the last language
-///   tinylid was sure about, or the configured default);
-/// - within a segment, tinylid checks at 1/2/5/10/20 s of **voiced speech**;
-///   once a language is confirmed, switching needs 80% (no flip-flop);
-/// - after enough speech and a pause, the segment is finalized: an exact-mode
-///   tinylid verdict (speech-only) picks the language, and if it is still
-///   unsure both `fa` and `en` are decoded once (route-among) and compared;
-/// - finalized segment text is kept, so a later language switch no longer
-///   rewrites earlier text. The next segment starts from the last sure language.
+/// Fixed modes wrap one TinyASR session. `auto` mode deliberately behaves like
+/// a single-language dictation while recording: all audio streams through one
+/// session in the remembered fallback language (so the live text stays stable
+/// and pauses never reset context). Only after the microphone is released does
+/// tinylid run in `Exact` mode on the whole normalized audio:
+///
+/// - a confident verdict in the other language re-decodes the whole capture in
+///   that language (full-context, once);
+/// - an unsure verdict on a short capture (≤12 s) decodes both `fa` and `en`
+///   and picks the more plausible transcript (`route_among`);
+/// - if Silero VAD heard too little (weak microphone), tinylid runs on the raw
+///   normalized audio, and when even that is unsure route-among decides.
 struct Recognizer<'m, 'd> {
     models: &'m Models,
     session: Session<'m>,
     transcript: Transcript,
     lid: Option<&'d lid::Model>,
-    meter: Option<lid::SpeechMeter<'d>>,
-    /// Language of the active segment.
+    agc: InputAgc,
+    /// Language of the streaming session (fallback language in auto mode).
     lang: &'static str,
-    /// Last language tinylid was sure about (starts the next segment).
-    auto_fallback: &'static str,
-    /// Whether the active segment's language was already confirmed as sure.
-    confirmed: bool,
-    /// Completed segment texts, in order.
-    segments: Vec<String>,
-    /// Audio of the active segment only (for replay / exact detection).
-    segment_audio: Vec<f32>,
-    next_checkpoint: usize,
-    /// Last language tinylid was sure about in this dictation.
-    confirmed_language: Option<&'static str>,
+    /// Normalized full capture, kept in auto mode for the final pass.
+    audio: Vec<f32>,
 }
 
 impl<'m, 'd> Recognizer<'m, 'd> {
@@ -466,20 +452,14 @@ impl<'m, 'd> Recognizer<'m, 'd> {
             other => return Err(format!("unsupported language: {other}")),
         };
         let (session, transcript) = start_with_audio(models, lang, &[])?;
-        let meter = lid.and_then(|detector| detector.speech_meter());
         Ok(Self {
             models,
             session,
             transcript,
             lid,
-            meter,
+            agc: InputAgc::new(),
             lang,
-            auto_fallback,
-            confirmed: false,
-            segments: Vec::new(),
-            segment_audio: Vec::new(),
-            next_checkpoint: 0,
-            confirmed_language: None,
+            audio: Vec::new(),
         })
     }
 
@@ -488,127 +468,21 @@ impl<'m, 'd> Recognizer<'m, 'd> {
     }
 
     fn push(&mut self, chunk: &[f32]) {
-        if self.auto_mode() {
-            for part in chunk.chunks(AUTO_CHUNK_SAMPLES) {
-                self.push_auto(part);
+        for raw in chunk.chunks(AUTO_CHUNK_SAMPLES) {
+            let part = self.agc.process(raw);
+            if self.auto_mode() {
+                self.audio.extend_from_slice(&part);
             }
-        } else {
-            let events = self.session.push(chunk);
+            let events = self.session.push(&part);
             self.transcript.apply(&events);
         }
     }
 
-    fn push_auto(&mut self, part: &[f32]) {
-        if part.is_empty() {
-            return;
-        }
-        self.segment_audio.extend_from_slice(part);
-        if let Some(meter) = self.meter.as_mut() {
-            meter.push(part);
-        }
-        let events = self.session.push(part);
-        self.transcript.apply(&events);
-
-        let boundary = self.meter.as_ref().is_some_and(|meter| {
-            meter.speech_samples() >= MIN_SEGMENT_SPEECH
-                && meter.trailing_silence_samples() >= SEGMENT_TRAILING_SILENCE
-        });
-        if boundary {
-            debug_log(|| {
-                let meter = self.meter.as_ref().unwrap();
-                format!(
-                    "segment boundary: speech={}ms trailing={}ms lang={} confirmed={} segments={}",
-                    meter.speech_samples() * 1000 / SAMPLE_RATE,
-                    meter.trailing_silence_samples() * 1000 / SAMPLE_RATE,
-                    self.lang,
-                    self.confirmed,
-                    self.segments.len()
-                )
-            });
-            self.finish_active_segment();
-            self.reset_active_segment();
-            return;
-        }
-        self.check_checkpoints();
-    }
-
     fn live_text(&self) -> String {
-        if !self.auto_mode() {
-            return self.transcript.live_text();
-        }
-        let finished = join_segments(&self.segments);
-        let active = self.transcript.live_text();
-        match (finished.is_empty(), active.trim().is_empty()) {
-            (true, _) => active,
-            (false, true) => finished,
-            (false, false) => format!("{finished} {}", active.trim()),
-        }
+        self.transcript.live_text()
     }
 
-    /// Runs tinylid at 1/2/5/10/20 s of voiced speech in the active segment.
-    fn check_checkpoints(&mut self) {
-        let Some(detector) = self.lid else {
-            return;
-        };
-        let speech_ms = self
-            .meter
-            .as_ref()
-            .map(|meter| meter.speech_samples() * 1000 / SAMPLE_RATE)
-            .unwrap_or(0);
-        while let Some(&seconds) = CHECKPOINTS.get(self.next_checkpoint) {
-            if (speech_ms as f32) < seconds * 1000.0 {
-                break;
-            }
-            self.next_checkpoint += 1;
-            let Some(threshold) = sure_threshold(seconds) else {
-                continue;
-            };
-            let Some(probs) = language_probs(detector, &self.segment_audio, lid::Mode::Fast) else {
-                continue;
-            };
-            let Some((code, probability)) = probs.top() else {
-                continue;
-            };
-            let required = switch_threshold(self.confirmed, threshold);
-            debug_log(|| {
-                format!(
-                    "checkpoint {seconds}s: speech_ms={speech_ms} lang={} probs=({:.3},{:.3}) top={code}:{probability:.3} required={required:.2} confirmed={}",
-                    self.lang, probs.fa, probs.en, self.confirmed
-                )
-            });
-            if probability < required {
-                continue;
-            }
-            if code == self.lang {
-                self.confirmed = true;
-            } else {
-                debug_log(|| format!("streaming switch {} -> {code}", self.lang));
-                let _ = self.switch_active_language(code, true);
-            }
-        }
-    }
-
-    /// Replays the active segment in `lang` and keeps the new session open for
-    /// further streaming. Returns false (and keeps the current session) when
-    /// the session cannot be created.
-    fn switch_active_language(&mut self, lang: &'static str, confirmed: bool) -> bool {
-        match start_with_audio(self.models, lang, &self.segment_audio) {
-            Ok((session, transcript)) => {
-                self.session = session;
-                self.transcript = transcript;
-                self.lang = lang;
-                self.confirmed = confirmed;
-                true
-            }
-            Err(error) => {
-                log(&error);
-                false
-            }
-        }
-    }
-
-    /// Full-context decode of `audio` in `lang` (used for switch replays and
-    /// route-among).
+    /// Full-context decode of `audio` in `lang`.
     fn decode_full(&self, lang: &'static str, audio: &[f32]) -> Result<String, String> {
         let (mut session, mut transcript) = start_with_audio(self.models, lang, audio)?;
         let events = session.finish();
@@ -616,129 +490,9 @@ impl<'m, 'd> Recognizer<'m, 'd> {
         Ok(transcript.text())
     }
 
-    /// Pause boundary in auto mode: starts a fresh segment in the remembered
-    /// fallback language.
-    fn reset_active_segment(&mut self) {
-        let lang = self.auto_fallback;
-        match start_with_audio(self.models, lang, &[]) {
-            Ok((session, transcript)) => {
-                self.session = session;
-                self.transcript = transcript;
-            }
-            Err(error) => {
-                log(&error);
-                self.transcript = Transcript::default();
-            }
-        }
-        self.lang = lang;
-        self.confirmed = false;
-        self.segment_audio.clear();
-        self.next_checkpoint = 0;
-        if let Some(meter) = self.meter.as_mut() {
-            meter.reset();
-        }
-    }
-
-    /// Finishes the active segment and appends its finalized text to
-    /// `self.segments`. Exact-mode tinylid runs on speech-only audio; when the
-    /// verdict is unsure and both languages are plausible, both are decoded and
-    /// compared (`route_among`).
-    fn finish_active_segment(&mut self) {
-        let events = self.session.finish();
-        self.transcript.apply(&events);
-        let current_text = self.transcript.text();
-        let current_lang = self.lang;
-        let was_confirmed = self.confirmed;
-        let speech_secs = self
-            .meter
-            .as_ref()
-            .map(|meter| meter.speech_samples() as f32 / SAMPLE_RATE as f32)
-            .unwrap_or(0.0);
-        let audio = std::mem::take(&mut self.segment_audio);
-
-        let mut chosen_text = current_text;
-        let mut sure_language = None;
-
-        if let Some(detector) = self.lid
-            && !audio.is_empty()
-            && speech_secs >= MIN_FINAL_SPEECH_SECS
-            && let Some(probs) = language_probs(detector, &audio, lid::Mode::Exact)
-            && let Some((top_lang, top_prob)) = probs.top()
-        {
-            debug_log(|| {
-                format!(
-                    "finalize: audio={:.2}s speech={:.2}s lang={} confirmed={} text={:?} exact=({:.3},{:.3}) top={top_lang}:{top_prob:.3}",
-                    audio.len() as f32 / SAMPLE_RATE as f32,
-                    speech_secs,
-                    current_lang,
-                    was_confirmed,
-                    chosen_text,
-                    probs.fa,
-                    probs.en
-                )
-            });
-            if was_confirmed {
-                // No flip-flop: a confirmed language stays unless the other one
-                // reaches 80% on the final full-context check.
-                if top_lang != current_lang && top_prob >= CONFIRMED_SWITCH_THRESHOLD {
-                    if let Ok(text) = self.decode_full(top_lang, &audio) {
-                        chosen_text = text;
-                        sure_language = Some(top_lang);
-                    } else {
-                        sure_language = Some(current_lang);
-                    }
-                } else {
-                    sure_language = Some(current_lang);
-                }
-            } else if final_threshold(speech_secs).is_some_and(|bar| top_prob >= bar) {
-                if top_lang == current_lang {
-                    sure_language = Some(current_lang);
-                } else if let Ok(text) = self.decode_full(top_lang, &audio) {
-                    chosen_text = text;
-                    sure_language = Some(top_lang);
-                }
-            } else {
-                let audio_secs = audio.len() as f32 / SAMPLE_RATE as f32;
-                let current_empty = chosen_text.trim().is_empty();
-                if audio_secs <= MAX_ROUTE_AMONG_AUDIO_SECS
-                    && (top_lang != current_lang || probs.has_both() || current_empty)
-                    && let Some((picked, text)) =
-                        self.route_among(&audio, current_lang, &chosen_text, probs)
-                {
-                    debug_log(|| format!("route_among picked {picked}: {text:?}"));
-                    chosen_text = text;
-                }
-            }
-        } else {
-            debug_log(|| {
-                format!(
-                    "finalize skipped: audio={} speech={speech_secs:.2}s lid={}",
-                    audio.len(),
-                    self.lid.is_some()
-                )
-            });
-        }
-
-        let trimmed = chosen_text.trim();
-        debug_log(|| {
-            format!(
-                "segment finalized: text={trimmed:?} sure={sure_language:?} auto_fallback={}",
-                self.auto_fallback
-            )
-        });
-        if !trimmed.is_empty() {
-            self.segments.push(trimmed.to_string());
-        }
-        if let Some(language) = sure_language {
-            self.auto_fallback = language;
-            self.confirmed_language = Some(language);
-        }
-    }
-
-    /// Telegram's `routeAmong` in a single-language engine: decode the segment
-    /// in both languages (reusing the current language's transcript) and let
-    /// the script/word heuristic choose. Only called when tinylid is unsure and
-    /// both languages have at least 10% probability.
+    /// Route-among in a single-language engine: decode the capture in both
+    /// languages (reusing the fallback language's finished transcript) and let
+    /// the script/word heuristic choose. Only called when tinylid is unsure.
     fn route_among(
         &self,
         audio: &[f32],
@@ -762,20 +516,78 @@ impl<'m, 'd> Recognizer<'m, 'd> {
     }
 
     fn finish(mut self) -> RecognizerOutput {
+        let events = self.session.finish();
+        self.transcript.apply(&events);
         if !self.auto_mode() {
-            let events = self.session.finish();
-            self.transcript.apply(&events);
             return RecognizerOutput {
                 text: self.transcript.text(),
                 confirmed_language: None,
             };
         }
-        if !self.segment_audio.is_empty() {
-            self.finish_active_segment();
+
+        let mut chosen_text = self.transcript.text();
+        let current_lang = self.lang;
+        let audio = std::mem::take(&mut self.audio);
+        let mut confirmed_language = None;
+
+        if let Some(detector) = self.lid
+            && !audio.is_empty()
+        {
+            let raw_secs = audio.len() as f32 / SAMPLE_RATE as f32;
+            let vad_secs = vad_speech_seconds(detector, &audio);
+            // Weak microphone: when VAD lost most of the speech, still ask
+            // tinylid (and route-among) rather than silently keeping fallback.
+            let use_raw = vad_secs < MIN_FINAL_SPEECH_SECS
+                && raw_secs >= MIN_FINAL_SPEECH_SECS
+                && audio_rms(&audio) >= RAW_LID_MIN_RMS;
+            let effective_secs = if use_raw { raw_secs } else { vad_secs };
+            if effective_secs >= MIN_FINAL_SPEECH_SECS {
+                let speech = if use_raw {
+                    None
+                } else {
+                    detector.speech(&audio).filter(|speech| !speech.is_empty())
+                };
+                let input = speech.as_deref().unwrap_or(&audio);
+                if let Some(probs) = probs_for_audio(detector, input, lid::Mode::Exact)
+                    && let Some((top_lang, top_prob)) = probs.top()
+                {
+                    debug_log(|| {
+                        format!(
+                            "final auto: raw={raw_secs:.2}s vad={vad_secs:.2}s use_raw={use_raw} lang={current_lang} text={chosen_text:?} probs=({:.3},{:.3}) top={top_lang}:{top_prob:.3}",
+                            probs.fa, probs.en
+                        )
+                    });
+                    if final_threshold(effective_secs).is_some_and(|bar| top_prob >= bar) {
+                        if top_lang == current_lang {
+                            confirmed_language = Some(current_lang);
+                        } else if let Ok(text) = self.decode_full(top_lang, &audio) {
+                            debug_log(|| format!("final switch {current_lang} -> {top_lang}"));
+                            chosen_text = text;
+                            confirmed_language = Some(top_lang);
+                        }
+                    } else if raw_secs <= MAX_ROUTE_AMONG_AUDIO_SECS
+                        && (top_lang != current_lang
+                            || probs.has_both()
+                            || chosen_text.trim().is_empty())
+                        && let Some((picked, text)) =
+                            self.route_among(&audio, current_lang, &chosen_text, probs)
+                    {
+                        debug_log(|| format!("route_among picked {picked}: {text:?}"));
+                        chosen_text = text;
+                    }
+                }
+            } else {
+                debug_log(|| {
+                    format!(
+                        "final auto skipped: raw={raw_secs:.2}s vad={vad_secs:.2}s (too little speech)"
+                    )
+                });
+            }
         }
+
         RecognizerOutput {
-            text: join_segments(&self.segments),
-            confirmed_language: self.confirmed_language,
+            text: chosen_text.trim().to_string(),
+            confirmed_language,
         }
     }
 }
@@ -1405,20 +1217,47 @@ mod tests {
     }
 
     #[test]
-    fn sure_thresholds_follow_voiced_speech() {
-        assert_eq!(sure_threshold(0.99), None);
-        assert_eq!(sure_threshold(1.0), Some(0.85));
-        assert_eq!(sure_threshold(1.99), Some(0.85));
-        assert_eq!(sure_threshold(2.0), Some(0.75));
-        assert_eq!(sure_threshold(5.0), Some(0.60));
-        assert_eq!(sure_threshold(10.0), Some(0.50));
+    fn final_threshold_requires_half_a_second_of_speech() {
         assert_eq!(final_threshold(0.49), None);
         assert_eq!(final_threshold(0.50), Some(0.60));
         assert_eq!(final_threshold(9.99), Some(0.60));
         assert_eq!(final_threshold(10.0), Some(0.50));
-        assert_eq!(switch_threshold(false, 0.75), 0.75);
-        assert_eq!(switch_threshold(true, 0.60), 0.80);
-        assert_eq!(switch_threshold(true, 0.85), 0.80);
+    }
+
+    #[test]
+    fn input_agc_boosts_quiet_speech_and_leaves_loud_speech_alone() {
+        let quiet: Vec<f32> = (0..AUTO_CHUNK_SAMPLES)
+            .map(|i| 0.01 * (i as f32 * 0.2).sin())
+            .collect();
+        let quiet_rms = |samples: &[f32]| {
+            (samples.iter().map(|v| v * v).sum::<f32>() / samples.len() as f32).sqrt()
+        };
+        let in_rms = quiet_rms(&quiet);
+        let mut agc = InputAgc::new();
+        let mut out = Vec::new();
+        for _ in 0..8 {
+            out.extend(agc.process(&quiet));
+        }
+        let out_rms = quiet_rms(&out);
+        assert!(
+            out_rms > in_rms * 2.0,
+            "quiet speech was not boosted enough: {in_rms} -> {out_rms}"
+        );
+        assert!(out.iter().all(|v| v.abs() <= 1.0));
+
+        let loud: Vec<f32> = (0..AUTO_CHUNK_SAMPLES)
+            .map(|i| 0.2 * (i as f32 * 0.2).sin())
+            .collect();
+        let mut agc = InputAgc::new();
+        let processed = agc.process(&loud);
+        assert_eq!(processed.len(), loud.len());
+        assert!(
+            processed
+                .iter()
+                .zip(&loud)
+                .all(|(a, b)| (a - b).abs() < 1e-6)
+        );
+        assert!(agc.process(&[]).is_empty());
     }
 
     #[test]
@@ -1461,16 +1300,5 @@ mod tests {
         assert_eq!(only_fa.top(), Some(("fa", 0.80)));
         assert!(!only_fa.has_both());
         assert_eq!(LanguageProbs::default().top(), None);
-    }
-
-    #[test]
-    fn finalized_segments_join_with_single_spaces() {
-        let segments = vec![
-            "  سلام دنیا  ".to_string(),
-            String::new(),
-            "Open the settings.".to_string(),
-        ];
-        assert_eq!(join_segments(&segments), "سلام دنیا Open the settings.");
-        assert_eq!(join_segments(&[]), "");
     }
 }

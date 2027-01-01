@@ -7,7 +7,7 @@
 ; writes the chosen interface language into config.txt as ui_language=en|fa.
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\dist"
